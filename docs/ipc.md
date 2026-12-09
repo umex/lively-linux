@@ -239,6 +239,7 @@ to the daemon, else `dotnet <player>.dll`:
 | `--web-profile <dir>` (`lively-player-web`) | `~/.cache/lively-wallpaper/WebEngine/DP-1` (one per display) |
 | `--wallpaper-property <path>` (`lively-player-web`, when the wallpaper has a `LivelyProperties.json`) | the display's copy ([below](#the-users-copy)) |
 | `--wallpaper-pause-event [true\|false]` (`lively-player-web`, from the wallpaper's `Arguments`) | `true` (no value is true; also `1`/`0`) |
+| `--wallpaper-audio [true\|false]` (`lively-player-web`, from the wallpaper's `Arguments`, or added by the core for type `webaudio`) | `true` (no value is true; also `1`/`0`) |
 
 For `url` wallpapers `--wallpaper-url` is the address; for other types an absolute path.
 
@@ -247,8 +248,9 @@ each `--name` becomes `--wallpaper-name` (`"--audio --pause-event true"` gives
 `--wallpaper-audio --wallpaper-pause-event true`), a word without `--` is kept only as the value
 right after a kept option, and the names the core sets itself (`url`, `type`, `display`,
 `geometry`, `volume`, `backend`, `output`, `desktop`, `property`) are dropped with their value.
-They come first, so the core's own options (later on the command line) win. What the known ones
-do: [Wallpaper options](#wallpaper-options).
+They come first, so the core's own options (later on the command line) win. For a `webaudio`
+wallpaper the core appends `--wallpaper-audio true` unless its `Arguments` already pass `--audio`.
+What the known ones do: [Wallpaper options](#wallpaper-options).
 
 Players must ignore `--wallpaper-*` arguments they do not know. For tests the dummy player also
 takes `--dummy-load-delay <ms>`, `--dummy-hang` and `--dummy-fail`.
@@ -430,6 +432,57 @@ the function is not disturbed.
 - **Suspended:** a frozen page runs nothing, so calls are held: one per property (the last value
   wins), at most 64 (the oldest goes first). After the resume they run in order, followed by the
   `IsPaused:false` event. A new load discards them.
+- **Audio data:** with `--wallpaper-audio` the page gets `livelyAudioListener(array)` many times a
+  second ([below](#audio-data)). These calls are never held.
+
+### Audio data
+
+With `--wallpaper-audio` (the wallpaper's `Arguments` pass `--audio`, or its type is `webaudio`)
+`lively-player-web` hands the page what the default output plays, as upstream does with a WASAPI
+loopback capture. The capture includes the wallpaper's own sound.
+
+- **When:** right after every successful load, and again 2 s later for a page that defines the
+  function from a deferred script, the player asks the page's main world whether
+  `typeof livelyAudioListener === 'function'`. When neither answer finds it, the capture is never
+  started and the log gets `audio: no livelyAudioListener, capture off`. The capture runs only
+  while a page is loaded (not loading, not an error page), not suspended, and defines the
+  listener; otherwise the stream is corked, so PipeWire does no work for it (`audio: corked` /
+  `audio: uncorked` in the log; `pw-top` shows the node idle while the wallpaper is paused). A new
+  load probes again and may retry a capture that failed.
+- **Capture:** a PipeWire capture stream through libpipewire, on a thread of its own:
+
+  | Property | Value |
+  | --- | --- |
+  | `node.name` | `lively-player-web-capture` |
+  | `application.name` | `lively-player-web` |
+  | `stream.capture.sink` | `true`: the monitor of the default output, following a change of the default output |
+  | `media.role` | `Music` |
+  | `node.latency` | `1024/48000` |
+  | `node.passive` | `true`: the node does not keep the sink awake |
+
+  The stream asks for 32-bit float, 48 kHz, stereo; PipeWire converts what the sink runs at, and
+  the format it grants is logged as `audio: capture started (<rate> Hz, <channels> ch)`. Because
+  the node is passive, the stream gets no data while nothing plays, and the format (and so that
+  line) comes only once something plays.
+- **Frames:** each frame is one call `livelyAudioListener(array)` with 128 numbers from 0 to 1,
+  rounded to 4 decimals, at most about 60 per second (about 47 in practice with the 1024-frame
+  latency). Frames that arrive while the stream is corked or a load runs are dropped. After 250 ms
+  without a frame (the sink went idle) the page gets one all-zero frame, so bars settle.
+- **Analysis:** the newest 1024 frames are mixed to mono ((L + R) / 2; the first two channels when
+  there are more), Hann-windowed and transformed (1024-point FFT). FFT bins 1 to 128 become the
+  array (index 0 is bin 1): linear bins like upstream's, 46.875 Hz wide at 48 kHz, so about 47 Hz
+  to 6 kHz. A bin's magnitude is m = 2|X| / Σw, which puts a full-scale sine at 1.0. The page gets
+  v = min(1, (gain · m)^exponent) with gain 2 and exponent 0.5, so quiet passages still move the
+  bars, smoothed on the way down: s = v when v ≥ s, else s · 0.7 + v · 0.3. The constants are
+  `AudioTuning` in `src/lively/lively.Player.Web/AudioSpectrum.h`. Upstream's raw magnitudes are
+  not reproduced exactly.
+- **Errors:** without a PipeWire server the page still loads, without audio data, and the player
+  reports `audio: cannot start capture: <reason>` (`msg_console` category 1). A stream that fails
+  later is reported as `audio: <reason>` and stays off until the next load. A player built without
+  PipeWire reports `audio requested but the player was built without PipeWire` once.
+- **Packages:** libpipewire-0.3 at build time (Fedora `pipewire-devel`, Ubuntu
+  `libpipewire-0.3-dev`; optional, see [lively-player-web](#lively-player-web)) and at run time
+  (Fedora `pipewire-libs`, present on every PipeWire desktop).
 
 ### The flow over D-Bus
 
@@ -461,7 +514,7 @@ The `Arguments` of `LivelyInfo.json` reach the player as described under [Launch
 | `Arguments` | The player gets | Effect |
 | --- | --- | --- |
 | `--pause-event true` | `--wallpaper-pause-event true` | `livelyWallpaperPlaybackChanged` (above). |
-| `--audio` | `--wallpaper-audio` | Accepted and ignored until the audio part of Phase 4b. |
+| `--audio` | `--wallpaper-audio` | `livelyAudioListener` ([Audio data](#audio-data)). A `webaudio` wallpaper gets `--wallpaper-audio true` without it. |
 | `--system-nowplaying` | `--wallpaper-system-nowplaying` | Accepted and ignored until the MPRIS part of Phase 4b. |
 
 `livelySystemInformation` (`lsp_perfcntr`) is not planned.
@@ -480,7 +533,7 @@ busctl --user call $D SetWallpaperProperty sss DP-1 shuffle null         # press
 busctl --user call $D ResetWallpaperProperties s DP-1
 busctl --user monitor io.github.lively_linux.Daemon                      # shows WallpaperPropertiesChanged
 cat ~/.local/share/lively-wallpaper/library/saveData/wpdata/<wallpaper folder>/DP-1/LivelyProperties.json
-grep -E 'properties:|page call|playback event' ~/.local/state/lively-wallpaper/logs/player-web-DP-1.log
+grep -E 'properties:|page call|playback event|audio:' ~/.local/state/lively-wallpaper/logs/player-web-DP-1.log
 ```
 
 A page with `function livelyPropertyListener(name, value) { console.log(name, value); }` shows
@@ -592,13 +645,23 @@ it next to the daemon, the UI and the tests.
 | Needed for | Fedora |
 | --- | --- |
 | Building | `gcc-c++ cmake qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwebengine-devel layer-shell-qt-devel` |
-| Running | `qt6-qtwebengine layer-shell-qt` |
+| Building, optional: audio data for visualizers | `pipewire-devel` |
+| Running | `qt6-qtwebengine layer-shell-qt`, and `pipewire-libs` for audio data |
 
-Ubuntu 24.04 ships LayerShellQt for Qt 5 only, so the player cannot be built there.
+Ubuntu 24.04 ships LayerShellQt for Qt 5 only, so the player cannot be built there (its PipeWire
+package would be `libpipewire-0.3-dev`).
+
+**Audio data** is the CMake option `LIVELY_WEB_AUDIO` (on by default), which looks for
+`libpipewire-0.3` with pkg-config. When it is not found the player is built with a stub capture
+(every `--wallpaper-audio` wallpaper then logs
+`audio requested but the player was built without PipeWire`) and `lively.Player.Web.proj` warns
+with `LIVELYWEB02`. CMake caches the probe, so run `dotnet clean` after installing
+`pipewire-devel`; `-DLIVELY_WEB_AUDIO=OFF` in `WebPlayerCMakeArgs` turns it off without a warning.
 
 **Arguments:** the `--wallpaper-*` set above (`--wallpaper-output`, else `--wallpaper-display`, is
-required), `--web-log <path>`, `--web-profile <dir>`, `--wallpaper-property <path>` and
-`--wallpaper-pause-event [true|false]`. `--wallpaper-url` is an absolute path, a
+required), `--web-log <path>`, `--web-profile <dir>`, `--wallpaper-property <path>`,
+`--wallpaper-pause-event [true|false]` and `--wallpaper-audio [true|false]`
+([Audio data](#audio-data)). `--wallpaper-url` is an absolute path, a
 `file:` URL or an `http(s)` URL; `--wallpaper-type url` also marks the page as remote. Unknown
 `--wallpaper-*` arguments are ignored, other unknown options are logged.
 
@@ -663,6 +726,8 @@ shader pipeline cache to `~/.cache/lively-wallpaper/lively-player-web`
 - The `lp_*` commands become `livelyPropertyListener` calls in the page, and with
   `--wallpaper-pause-event` a suspend and resume call `livelyWallpaperPlaybackChanged`
   ([LivelyProperties and the JavaScript API](#livelyproperties-and-the-javascript-api)).
+  With `--wallpaper-audio`, `cmd_suspend` corks the audio capture and `cmd_resume` uncorks it
+  ([Audio data](#audio-data)).
 - Every command is echoed as `msg_console` `received <name>`; a malformed line is answered with
   `invalid message: …` (category 1).
 
@@ -684,16 +749,21 @@ drivers print cannot corrupt the protocol.
 **Log** (`--web-log`, appended, timestamped): the arguments, the chosen output with size, position
 and device pixel ratio, the profile, load events, the WebGL line, received commands, suspend and
 resume, the `properties:` lines (`properties: restored N from <path>` or the reason a file could
-not be used), held and dropped page calls, playback events, screenshots, refusals, page console
+not be used), held and dropped page calls, playback events, the `audio:` lines (`capture connecting`,
+`capture started (<rate> Hz, <channels> ch)`, `corked`, `uncorked`,
+`no livelyAudioListener, capture off`, `cannot start capture: <reason>`), screenshots, refusals, page console
 messages, Qt warnings (`qt: …`) and the exit reason and code.
 
-**Tests:** the parts that need only Qt Core (properties, page calls, options, protocol) are the
+**Tests:** the parts that need only Qt Core (properties, page calls, options, protocol, the audio
+spectrum) are the
 static library `lively-player-web-core`, tested by `lively-player-web-tests` (Qt Test, registered
 with CTest; the CMake option `LIVELY_WEB_TESTS`, on by default, builds it). After `dotnet build`
 run `ctest --test-dir lively.Player.Web/obj/Debug/cmake --output-on-failure` from `src/lively`
 (`build` for the build alone, below); CI's Fedora job runs it too. `dotnet test` drives the real
 player for loading, pause and resume, screenshots, exit codes, the properties restore, `lp_*`
-calls, the pause event and held calls (`WebPlayerProcessTests`).
+calls, the pause event, held calls and `livelyAudioListener` frames (`WebPlayerProcessTests`). The
+unit tests need no PipeWire server; the audio test passes without one, or without sound playing,
+and says so in its output.
 
 **Limitations:**
 
@@ -705,8 +775,11 @@ calls, the pause event and held calls (`WebPlayerProcessTests`).
   is clicked in the wallpaper (mouse input works); the profile keeps the choice.
 - No keyboard input, so pages that need a login cannot be signed into.
 - Desktop icons and widgets are covered on KDE, as with `lively-player-mpv`.
-- No audio data (`--wallpaper-audio`) or now-playing (`--wallpaper-system-nowplaying`) yet: the
-  next Phase 4b parts. `livelySystemInformation` is not planned.
+- No now-playing (`--wallpaper-system-nowplaying`) yet: the next Phase 4b part.
+  `livelySystemInformation` is not planned.
+- Audio data: the values are shaped (above) and do not reproduce upstream's raw magnitudes.
+  Plasma may show an audio-recording indicator while a visualizer plays; whether it does was not
+  yet checked.
 - `mediump` precision: on Mesa/AMD, QtWebEngine's ANGLE uses the OpenGL ES backend and the driver
   runs `mediump` at 16-bit precision (`getShaderPrecisionFormat` reports 10 bits). Pages that rely
   on desktop Chrome treating `mediump` as `highp` can render wrongly; `highp` in the page's shader
@@ -731,6 +804,8 @@ $P --wallpaper-url ~/pages/aurora.html --wallpaper-type web --wallpaper-output D
 
 The sound stream: `pactl list sink-inputs | grep -B20 'application.name = "lively-player-web"'`
 shows its state (`Corked`, `Mute`); `pactl list sink-inputs short` does not name the application.
+The audio capture of a `--wallpaper-audio` wallpaper is the node `lively-player-web-capture` in
+`pw-top` (idle while corked or while nothing plays).
 
 Built alone: `cmake -S lively.Player.Web -B lively.Player.Web/build -DCMAKE_BUILD_TYPE=Release &&
 cmake --build lively.Player.Web/build -j` (the `build/` folder is ignored by git).
