@@ -31,7 +31,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="*.cpp;*.h;*.qml;CMakeLists.txt" />
+    <None Include="*.cpp;*.h;*.qml;tests/*.cpp;CMakeLists.txt" />
   </ItemGroup>
 
   <Target Name="ConfigureWebPlayer" Condition="'$(WebPlayerEnabled)' == 'true' and !Exists('$(WebPlayerConfigureStamp)')">
