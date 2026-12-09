@@ -9,9 +9,11 @@
 //
 // --wallpaper-url <absolute path, file: URL or http(s) URL> is required, and --wallpaper-output or
 // --wallpaper-display names the output. --wallpaper-geometry <W>x<H>, --wallpaper-type, --wallpaper-volume
-// <0-100> (default 0, muted), --wallpaper-backend, --wallpaper-desktop, --web-log <path> and --web-profile
-// <dir> are optional. Unknown --wallpaper-* options are ignored (their value too, when the next token does
-// not start with "--"); other unknown arguments are reported in warnings.
+// <0-100> (default 0, muted), --wallpaper-backend, --wallpaper-desktop, --wallpaper-property <path>,
+// --wallpaper-pause-event [true|false], --web-log <path> and --web-profile <dir> are optional. A flag
+// without a value (the next token starts with "--" or there is none) is true; true/1 and false/0 in any
+// case, other values give a warning and false. Unknown --wallpaper-* options are ignored (their value too,
+// when the next token does not start with "--"); other unknown arguments are reported in warnings.
 struct Options
 {
     QString source;  // --wallpaper-url as given
@@ -24,6 +26,8 @@ struct Options
     QString backend;
     QString output;  // defaults to display
     QString desktop;
+    QString propertyPath;     // the display's copy of LivelyProperties.json; empty: none
+    bool pauseEvent = false;  // call livelyWallpaperPlaybackChanged on suspend and resume
     QString logPath;
     QString profilePath;  // empty: off-the-record profile
     QStringList warnings;

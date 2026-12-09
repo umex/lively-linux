@@ -61,6 +61,11 @@ Window {
         function onReloadRequested() {
             view.reload();
         }
+
+        // livelyPropertyListener and livelyWallpaperPlaybackChanged: the page's own functions, so its world.
+        function onPageScriptRequested(script) {
+            view.runJavaScript(script, WebEngineScript.MainWorld);
+        }
     }
 
     WebEngineView {

@@ -19,6 +19,17 @@ QSize parseGeometry(const QString &text)
     return size.width() > 0 && size.height() > 0 ? size : QSize();
 }
 
+// The optional value of a flag: none (null) and true/1 are true, false/0 false, in any case.
+bool parseBool(const QString &option, const QString &text, QStringList &warnings)
+{
+    if (text.isNull() || text.compare(u"true"_s, Qt::CaseInsensitive) == 0 || text == u"1"_s)
+        return true;
+    if (text.compare(u"false"_s, Qt::CaseInsensitive) == 0 || text == u"0"_s)
+        return false;
+    warnings << u"invalid %1 \"%2\", using false"_s.arg(option, text);
+    return false;
+}
+
 }  // namespace
 
 Options Options::parse(const QStringList &args)
@@ -58,6 +69,10 @@ Options Options::parse(const QStringList &args)
             o.output = value();
         } else if (arg == u"--wallpaper-desktop"_s) {
             o.desktop = value();
+        } else if (arg == u"--wallpaper-property"_s) {
+            o.propertyPath = value();
+        } else if (arg == u"--wallpaper-pause-event"_s) {
+            o.pauseEvent = parseBool(arg, value(), o.warnings);
         } else if (arg == u"--web-log"_s) {
             o.logPath = value();
         } else if (arg == u"--web-profile"_s) {

@@ -1,5 +1,7 @@
 #include "Player.h"
 
+#include "LivelyProperties.h"
+#include "PageScript.h"
 #include "PlayerLog.h"
 #include "PosixInput.h"
 #include "Protocol.h"
@@ -8,6 +10,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -24,6 +27,7 @@
 #include <chrono>
 #include <cstdio>
 #include <utility>
+#include <variant>
 
 using namespace Qt::StringLiterals;
 
@@ -41,6 +45,9 @@ constexpr auto MinScreenshotDelayAfterLoad = std::chrono::milliseconds(250);
 
 // Reports page console messages dropped by the rate limit at most this often.
 constexpr auto SuppressedReportInterval = std::chrono::seconds(1);
+
+// Page calls held while suspended; the oldest is dropped beyond this.
+constexpr std::size_t MaxHeldPageCalls = 64;
 
 // net::ERR_ABORTED: the navigation was replaced by another one (a redirect from script, a new load).
 constexpr int NetErrorAborted = -3;
@@ -298,6 +305,27 @@ void Player::handleCommand(const Command &command)
             emit mutedChanged();
         break;
     }
+    case MessageType::lp_slider:
+    case MessageType::lp_textbox:
+    case MessageType::lp_dropdown:
+    case MessageType::lp_fdropdown:
+    case MessageType::lp_button:
+    case MessageType::lp_cpicker:
+    case MessageType::lp_chekbox:
+    case MessageType::lp_dropdown_scaler: {
+        const CommandCall call = callForCommand(command);
+        if (const auto *property = std::get_if<PropertyCall>(&call)) {
+            callPage(u"prop:"_s + property->name, "livelyPropertyListener"_L1, {property->name, property->value});
+        } else if (std::holds_alternative<RestoreAll>(call)) {
+            // The core has reset the file already.
+            restoreProperties();
+        } else {
+            const QString text = u"invalid "_s + std::get<QString>(call);
+            m_log.write(text);
+            m_writer.console(text, ConsoleCategory::error);
+        }
+        break;
+    }
     default:
         m_log.write(u"ignored "_s + name);
         break;
@@ -309,11 +337,75 @@ void Player::updateSuspended()
     const bool suspended = m_suspendRequested && m_ready;
     if (suspended == m_suspended)
         return;
+    // Still running here: Wallpaper.qml freezes the page only after suspendedChanged (and a frame grab), so
+    // the page gets this call first.
+    if (suspended && m_options.pauseEvent) {
+        m_log.write(u"playback event: paused"_s);
+        callPage(u"playback"_s, "livelyWallpaperPlaybackChanged"_L1, {u"{\"IsPaused\":true}"_s});
+    }
     m_suspended = suspended;
     m_log.write(suspended ? u"suspending"_s : u"resuming"_s);
     emit suspendedChanged();
+    if (!suspended) {
+        // The values that changed while suspended, then the news that the page runs again.
+        for (const auto &[key, script] : std::exchange(m_held, {}))
+            emit pageScriptRequested(script);
+        if (m_options.pauseEvent) {
+            m_log.write(u"playback event: running"_s);
+            callPage(u"playback"_s, "livelyWallpaperPlaybackChanged"_L1, {u"{\"IsPaused\":false}"_s});
+        }
+    }
     if (!suspended && m_pendingLoad != PendingLoad::None)
         load(std::exchange(m_pendingLoad, PendingLoad::None));
+}
+
+void Player::callPage(const QString &key, QLatin1StringView function, const QJsonArray &args)
+{
+    // A page that is not there yet, or is being replaced, gets its values from the restore after its load.
+    if (!m_contentLoaded || m_pageLoading) {
+        if (!m_droppedKeys.contains(key)) {
+            m_droppedKeys.insert(key);
+            m_log.write(u"page call dropped (no page): "_s + key);
+        }
+        return;
+    }
+    QString script = pageCall(function, args);
+    if (m_suspended) {
+        // A frozen page runs nothing; only the latest call per key matters.
+        std::erase_if(m_held, [&key](const auto &held) { return held.first == key; });
+        if (m_held.size() >= MaxHeldPageCalls)
+            m_held.erase(m_held.begin());
+        m_held.emplace_back(key, std::move(script));
+        m_log.write(u"page call held: "_s + key);
+        return;
+    }
+    emit pageScriptRequested(script);
+}
+
+void Player::restoreProperties()
+{
+    // A url wallpaper has no LivelyProperties.json.
+    if (m_options.propertyPath.isEmpty() || m_options.remote)
+        return;
+    QFile file(m_options.propertyPath);
+    QString error;
+    std::vector<PropertyCall> calls;
+    if (file.open(QIODevice::ReadOnly)) {
+        const QString pageDir = QFileInfo(m_options.url.toLocalFile()).absolutePath();
+        calls = restoreCalls(file.readAll(), pageDir, &error);
+    } else {
+        error = u"cannot read %1: %2"_s.arg(m_options.propertyPath, file.errorString());
+    }
+    if (!error.isEmpty()) {
+        // The page still loads, with its own defaults.
+        const QString text = u"properties: "_s + error;
+        m_log.write(text);
+        m_writer.console(text, ConsoleCategory::error);
+        return;
+    }
+    for (const PropertyCall &call : calls)
+        callPage(u"prop:"_s + call.name, "livelyPropertyListener"_L1, {call.name, call.value});
+    m_log.write(u"properties: restored %1 from %2"_s.arg(calls.size()).arg(m_options.propertyPath));
 }
 
 void Player::load(PendingLoad kind)
@@ -349,22 +441,32 @@ void Player::pageLoadingChanged(const QWebEngineLoadingInfo &info)
     switch (info.status()) {
     case QWebEngineLoadingInfo::LoadStartedStatus:
         m_log.write(u"load started: "_s + url);
+        m_pageLoading = true;
+        // The new page restores from the file.
+        m_held.clear();
+        m_droppedKeys.clear();
         break;
     case QWebEngineLoadingInfo::LoadStoppedStatus:
         m_log.write(u"load stopped: "_s + url);
+        m_pageLoading = false;
         break;
     case QWebEngineLoadingInfo::LoadSucceededStatus:
         m_log.write(u"load finished: "_s + url);
         m_retryTimer.stop();
+        m_pageLoading = false;
         m_pageLoaded = true;
         m_contentLoaded = !info.isErrorPage();
         m_contentSince.start();
+        // Before msg_wploaded, so the page has its saved values when the core counts it as loaded.
+        if (m_contentLoaded)
+            restoreProperties();
         if (m_surfaceShown)
             markReady();
         if (!m_screenshotTimer.isActive())
             armScreenshot();
         break;
     case QWebEngineLoadingInfo::LoadFailedStatus: {
+        m_pageLoading = false;
         if (info.errorCode() == NetErrorAborted) {
             m_log.write(u"load aborted: "_s + url);
             break;

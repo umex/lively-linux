@@ -5,16 +5,21 @@
 #include "Screenshot.h"
 
 #include <QElapsedTimer>
+#include <QJsonArray>
+#include <QLatin1StringView>
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
 #include <QQuickWindow>
 #include <QTimer>
 #include <QWebEngineLoadingInfo>
+#include <QSet>
 #include <QWebEnginePermission>
 
 #include <memory>
 #include <optional>
+#include <utility>
+#include <vector>
 
 class MessageWriter;
 class PlayerLog;
@@ -60,6 +65,8 @@ signals:
     void suspendedChanged();
     void loadRequested(const QUrl &url);
     void reloadRequested();
+    // JavaScript for the page's main world on the main frame.
+    void pageScriptRequested(const QString &script);
 
 private:
     enum class PendingLoad { None, Reload, Retry };
@@ -72,6 +79,8 @@ private:
     void onFirstFrame();
     void markReady();
     void updateSuspended();
+    void callPage(const QString &key, QLatin1StringView function, const QJsonArray &args);
+    void restoreProperties();
     void load(PendingLoad kind);
     void retryLater(const QString &reason);
     void requestScreenshot(const Command &command);
@@ -107,10 +116,14 @@ private:
     int m_volume;
     bool m_surfaceShown = false;
     bool m_pageLoaded = false;     // some load succeeded
+    bool m_pageLoading = false;    // a load started and has not ended
     bool m_contentLoaded = false;  // the last load succeeded: the view shows the page, not an error page
     bool m_ready = false;
     bool m_suspendRequested = false;
     bool m_suspended = false;
     bool m_exiting = false;
     PendingLoad m_pendingLoad = PendingLoad::None;
+    // Page calls made while suspended, by key ("prop:<name>", "playback"), sent in order on resume.
+    std::vector<std::pair<QString, QString>> m_held;
+    QSet<QString> m_droppedKeys;  // logged once each
 };
