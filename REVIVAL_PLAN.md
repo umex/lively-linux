@@ -237,8 +237,7 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md)):
     takes the mouse clicks meant for them. Plasma's desktop and the wallpaper are both
     background-layer surfaces; KWin draws the one mapped last on top and a client cannot lower
     itself. Accepted by the user for Phase 4a on 2026-11-20; see the option under Phase 7.
-  - Lively wallpapers with `LivelyProperties.json` load but cannot be customized, and audio
-    visualizers get no audio data, until Phase 4b.
+  - Audio visualizers get no audio data until Phase 4b's audio part.
   - `mediump` precision: on Mesa/AMD, QtWebEngine's ANGLE uses the OpenGL ES backend and the
     driver really runs `mediump` at reduced (16-bit) precision (`getShaderPrecisionFormat` reports
     10 bits). Pages that rely on desktop Chrome treating `mediump` as `highp` can render wrongly;
@@ -261,10 +260,54 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md)):
 
 ### Phase 4b — Web wallpapers: Lively wallpapers
 
-- `LivelyProperties.json` customization panel.
-- JavaScript API bridge (`livelyPropertyListener` and the other upstream entry points).
-- Audio data for visualizers through PipeWire; now-playing through MPRIS.
-- `videostream` wallpapers.
+Delivered as one pull request per part, each off `main`.
+
+- `livelySystemInformation` is not planned for 4b.
+- `videostream` (YouTube and other streams through mpv + yt-dlp) moved to a later phase on
+  2026-12-09: no streams for now, only video files.
+
+#### 4b.1 LivelyProperties panel and JavaScript bridge (done)
+
+Notes on what was built (details in [docs/ipc.md](docs/ipc.md#livelyproperties-and-the-javascript-api)):
+
+- Copy: the user's values live in one copy per wallpaper and display,
+  `~/.local/share/lively-wallpaper/library/saveData/wpdata/<wallpaper folder>/<display>/LivelyProperties.json`
+  (upstream's `SaveData/wpdata`), created from the wallpaper's file when missing and merged with it
+  on every start (new controls added, removed ones dropped, saved values kept while still valid).
+  The wallpaper's own file is never written. The control model is in `lively.Models/LivelyControls`.
+- Player: `lively-player-web` gets the copy with `--wallpaper-property` and, after every load,
+  hands each value to the page with `livelyPropertyListener(name, value)` in file order; `lp_*`
+  commands become single calls, and `lp_button` `IsDefault` repeats the restore. Calls run in the
+  page's main world on the main frame; while suspended they are held per property (last wins, at
+  most 64) and run after the resume; with no page loaded they are dropped.
+- D-Bus: `GetWallpaperProperties`, `SetWallpaperProperty` (a JSON literal value),
+  `ResetWallpaperProperties`, the signal `WallpaperPropertiesChanged` and the errors `NoProperties`
+  and `InvalidProperty`.
+- UI: a **Customise** pane on the Library page (context menu **Customise Wallpaper**, top-bar
+  **Customise…**) with one control per entry; sliders, text and colors are written 300 ms after
+  the last change; **Restore default**; the pane follows the daemon's signal. Colors use the
+  `Avalonia.Controls.ColorPicker` package.
+- Pass-through: the `Arguments` of `LivelyInfo.json` reach the player as upstream passes them
+  (`--audio` → `--wallpaper-audio`); the options the core sets itself are dropped, and the core's
+  own options come last and win. `--pause-event true` turns on
+  `livelyWallpaperPlaybackChanged('{"IsPaused":…}')` before a freeze and after a resume.
+- Tests: .NET tests for the model, the store, the arguments, the service, D-Bus and the view
+  models, and real-player tests (`WebPlayerProcessTests`) for the restore, `lp_*` calls, the pause
+  event and held calls. The player's Qt Core helpers are a static library with Qt Test unit tests
+  (`lively-player-web-tests`), run by `ctest` in the CI Fedora job.
+- Known limitations: the pane only works for a wallpaper running on the selected display (the
+  primary one when none is selected); `url` wallpapers have no properties; a `folderDropdown`
+  lists only the top level of its folder.
+
+#### 4b.2 Audio data for visualizers through PipeWire (not done)
+
+- Planned: the player captures the default sink's monitor with libpipewire and hands the page
+  128 values (`livelyAudioListener`), for wallpapers started with `--audio`.
+
+#### 4b.3 Now-playing through MPRIS (not done)
+
+- Planned: the daemon watches MPRIS players and sends `lsp_nowplaying` to the players started with
+  `--system-nowplaying` (`livelyCurrentTrack`).
 
 ### Phase 4.5 — Span a web wallpaper across all monitors
 
@@ -280,6 +323,8 @@ Decided on 2026-11-17; not part of Phase 4a.
 
 - Import and export Lively `.zip` packages, delete, preview, drag and drop.
 - Settings page, tray icon, localization.
+- `videostream` wallpapers (YouTube and other streams through mpv + yt-dlp), moved here from
+  Phase 4b on 2026-12-09.
 
 ### Phase 6 — Performance rules
 
