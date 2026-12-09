@@ -101,7 +101,62 @@ public static class WallpaperFixture
         return dir;
     }
 
+    /// <summary>Console line the <see cref="CreateAudioVisualizer"/> page logs on its first livelyAudioListener call.</summary>
+    public const string AudioFrameMessage = "audio 128 true";
+
+    /// <summary>
+    /// Writes a webaudio wallpaper (LivelyInfo.json with <c>--audio</c>, no thumbnail, index.html) and returns its
+    /// path. The page defines livelyAudioListener and logs, on its first call only, <c>audio &lt;length&gt;
+    /// &lt;every value a number in 0..1&gt;</c> (<see cref="AudioFrameMessage"/> when the frame is right), and
+    /// <see cref="WebPageReadyMessage"/> once after its first frame.
+    /// </summary>
+    public static string CreateAudioVisualizer(TempDirectory root, string folderName, string title)
+    {
+        var dir = root.CreateDirectory(folderName);
+        File.WriteAllText(Path.Combine(dir, "index.html"), AudioPage);
+        JsonStorage<LivelyInfoModel>.StoreData(Path.Combine(dir, "LivelyInfo.json"), new LivelyInfoModel
+        {
+            Title = title,
+            Desc = "audio visualizer " + title,
+            Type = WallpaperType.webaudio,
+            FileName = "index.html",
+            Thumbnail = null,
+            Arguments = "--audio",
+        });
+        return dir;
+    }
+
     // Few console lines per load: the player forwards at most 20 at once, then 5 per second.
+    private const string AudioPage = """
+        <!doctype html>
+        <html>
+        <head>
+        <meta charset="utf-8">
+        <title>lively audio test page</title>
+        <style>html, body { margin: 0; height: 100%; background: #000; }</style>
+        </head>
+        <body>
+        <script>
+        let heard = false;
+        function livelyAudioListener(a) {
+          if (heard) return;
+          heard = true;
+          console.log('audio ' + a.length + ' ' + a.every(x => typeof x === 'number' && x >= 0 && x <= 1));
+        }
+        let logged = false;
+        function frame() {
+          if (!logged) {
+            logged = true;
+            console.log('fixture page drawing');
+          }
+          requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+        </script>
+        </body>
+        </html>
+        """;
+
     private const string PropertiesPage = """
         <!doctype html>
         <html>

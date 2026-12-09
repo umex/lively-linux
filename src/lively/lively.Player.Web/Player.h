@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AudioCapture.h"
 #include "ConsoleLimiter.h"
 #include "Options.h"
 #include "Screenshot.h"
@@ -55,6 +56,9 @@ public:
     Q_INVOKABLE void pageLoadingChanged(const QWebEngineLoadingInfo &info);
     Q_INVOKABLE void pageConsoleMessage(int level, const QString &message, int line, const QString &source);
     Q_INVOKABLE void webGlProbed(const QString &result);
+    // Whether the page defines the named function in its main world (Wallpaper.qml asks after each successful
+    // load and again a little later).
+    Q_INVOKABLE void pageFunctionProbed(const QString &name, bool defined);
     Q_INVOKABLE void suspendApplied(bool frozen, bool still);
     Q_INVOKABLE void permissionDenied(const QWebEnginePermission &permission);
     Q_INVOKABLE void refused(const QString &what);
@@ -79,6 +83,9 @@ private:
     void onFirstFrame();
     void markReady();
     void updateSuspended();
+    void updateAudio();
+    void sendAudioFrame(const AudioSpectrum::Frame &frame);
+    void audioError(const QString &text);
     void callPage(const QString &key, QLatin1StringView function, const QJsonArray &args);
     void restoreProperties();
     void load(PendingLoad kind);
@@ -112,6 +119,7 @@ private:
     QElapsedTimer m_contentSince;
     ConsoleLimiter m_consoleLimiter;
     std::optional<ScreenshotRequest> m_screenshot;  // waiting for its delay or for a successful load
+    AudioCapture m_audio;  // used only with --wallpaper-audio
 
     int m_volume;
     bool m_surfaceShown = false;
@@ -123,6 +131,11 @@ private:
     bool m_suspended = false;
     bool m_exiting = false;
     PendingLoad m_pendingLoad = PendingLoad::None;
+    bool m_pageHasAudioListener = false;  // the latest probe of this load found livelyAudioListener
+    int m_audioProbes = 0;                // probe answers for this load
+    bool m_audioStartTried = false;       // this load tried to start the capture; a failure waits for the next load
+    bool m_audioStarted = false;
+    bool m_audioUnavailableReported = false;
     // Page calls made while suspended, by key ("prop:<name>", "playback"), sent in order on resume.
     std::vector<std::pair<QString, QString>> m_held;
     QSet<QString> m_droppedKeys;  // logged once each

@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <utility>
 #include <variant>
@@ -51,6 +52,10 @@ constexpr std::size_t MaxHeldPageCalls = 64;
 
 // net::ERR_ABORTED: the navigation was replaced by another one (a redirect from script, a new load).
 constexpr int NetErrorAborted = -3;
+
+// Wallpaper.qml probes for livelyAudioListener right after a successful load and once more 2 s later, for pages
+// that define it from a deferred script; only the last answer decides that the page has none.
+constexpr int AudioListenerProbes = 2;
 
 QString screenNames()
 {
@@ -80,11 +85,30 @@ Player::Player(const Options &options, MessageWriter &writer, PlayerLog &log, QO
     m_suppressedTimer.setSingleShot(true);
     m_suppressedTimer.setInterval(SuppressedReportInterval);
     connect(&m_suppressedTimer, &QTimer::timeout, this, &Player::reportSuppressedConsole);
+
+    connect(&m_audio, &AudioCapture::started, this, [this](int rate, int channels) {
+        // With the passive capture node PipeWire negotiates the format only once something plays.
+        const QString text = u"audio: capture started (%1 Hz, %2 ch)"_s.arg(rate).arg(channels);
+        m_log.write(text);
+        m_writer.console(text);
+    });
+    connect(&m_audio, &AudioCapture::frame, this, &Player::sendAudioFrame);
+    connect(&m_audio, &AudioCapture::failed, this, [this](const QString &reason) {
+        // A failing start() reports through its result; this is a stream that broke later. It stays off until
+        // the next page load tries again.
+        if (!m_audioStarted)
+            return;
+        m_audioStarted = false;
+        m_audio.stop();
+        audioError(u"audio: "_s + reason);
+    });
     m_clock.start();
 }
 
 Player::~Player()
 {
+    // Joins the PipeWire thread, so no frame is delivered while the window goes.
+    m_audio.stop();
     // The window and its WebEngineView go first, then the deferred delete of the page, and only then the
     // profile: QtWebEngine warns when a profile is released while a page still uses it.
     m_window.reset();
@@ -346,6 +370,7 @@ void Player::updateSuspended()
     m_suspended = suspended;
     m_log.write(suspended ? u"suspending"_s : u"resuming"_s);
     emit suspendedChanged();
+    updateAudio();
     if (!suspended) {
         // The values that changed while suspended, then the news that the page runs again.
         for (const auto &[key, script] : std::exchange(m_held, {}))
@@ -445,6 +470,10 @@ void Player::pageLoadingChanged(const QWebEngineLoadingInfo &info)
         // The new page restores from the file.
         m_held.clear();
         m_droppedKeys.clear();
+        // The new page is probed for livelyAudioListener again, and may try a capture that failed before.
+        m_pageHasAudioListener = false;
+        m_audioProbes = 0;
+        m_audioStartTried = false;
         break;
     case QWebEngineLoadingInfo::LoadStoppedStatus:
         m_log.write(u"load stopped: "_s + url);
@@ -486,6 +515,76 @@ void Player::pageLoadingChanged(const QWebEngineLoadingInfo &info)
         break;
     }
     }
+    updateAudio();
+}
+
+void Player::pageFunctionProbed(const QString &name, bool defined)
+{
+    if (name != "livelyAudioListener"_L1)
+        return;
+    ++m_audioProbes;
+    m_pageHasAudioListener = defined;
+    if (m_options.audio && !defined && m_audioProbes == AudioListenerProbes) {
+        const QString text = u"audio: no livelyAudioListener, capture off"_s;
+        m_log.write(text);
+        m_writer.console(text);
+    }
+    updateAudio();
+}
+
+void Player::updateAudio()
+{
+    if (!m_options.audio)
+        return;
+    // Only a page that shows and runs, and listens, gets frames; otherwise the stream is corked, so PipeWire
+    // does no work for it.
+    const bool wanted = m_contentLoaded && !m_pageLoading && !m_suspended && m_pageHasAudioListener;
+    if (!m_audioStarted) {
+        if (!wanted || m_audioStartTried)
+            return;
+        m_audioStartTried = true;
+        if (!AudioCapture::available()) {
+            if (!m_audioUnavailableReported) {
+                m_audioUnavailableReported = true;
+                audioError(u"audio requested but the player was built without PipeWire"_s);
+            }
+            return;
+        }
+        m_audio.setActive(true);
+        if (!m_audio.start()) {
+            audioError(u"audio: cannot start capture: "_s + m_audio.error());
+            return;
+        }
+        m_audioStarted = true;
+        m_log.write(u"audio: capture connecting"_s);
+        m_writer.console(u"audio: capture connecting"_s);
+        return;
+    }
+    if (wanted == m_audio.isActive())
+        return;
+    m_audio.setActive(wanted);
+    m_log.write(wanted ? u"audio: uncorked"_s : u"audio: corked"_s);
+}
+
+void Player::sendAudioFrame(const AudioSpectrum::Frame &frame)
+{
+    // Frames are disposable: one the page cannot run now is dropped, not held like a page call. Corking also
+    // emits a last all-zero frame, which a page being replaced or frozen does not need.
+    if (!m_contentLoaded || m_pageLoading || m_suspended)
+        return;
+    // Four decimals are plenty for bars and keep the script short; rounding by multiplication is far cheaper
+    // than formatting each number to significant digits (128 numbers, 60 times a second).
+    QJsonArray values;
+    for (const float value : frame)
+        values.append(std::round(double(value) * 10000.0) / 10000.0);
+    // The page gets one argument, the array.
+    emit pageScriptRequested(pageCall("livelyAudioListener"_L1, QJsonArray{QJsonValue(values)}));
+}
+
+void Player::audioError(const QString &text)
+{
+    m_log.write(text);
+    m_writer.console(text, ConsoleCategory::error);
 }
 
 void Player::pageConsoleMessage(int level, const QString &message, int line, const QString &source)
