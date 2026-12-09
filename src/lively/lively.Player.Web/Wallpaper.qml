@@ -11,6 +11,8 @@ Window {
 
     // Bumped on every suspend and resume, so a grab that finishes after a resume is dropped.
     property int generation: 0
+    // Bumped on every load start, so a probe answer from the previous page is dropped.
+    property int loadSerial: 0
 
     color: "black"
     flags: Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
@@ -34,6 +36,15 @@ Window {
         view.visible = false;
         view.lifecycleState = WebEngineView.LifecycleState.Frozen;
         player.suspendApplied(view.lifecycleState === WebEngineView.LifecycleState.Frozen, still.visible);
+    }
+
+    // Asks whether the page defines livelyAudioListener. The page's own functions live in its main world.
+    function probeAudioListener() {
+        const serial = loadSerial;
+        view.runJavaScript("typeof livelyAudioListener === 'function'", WebEngineScript.MainWorld, result => {
+            if (serial === root.loadSerial)
+                root.player.pageFunctionProbed("livelyAudioListener", result === true);
+        });
     }
 
     function resume() {
@@ -144,10 +155,16 @@ Window {
         settings.unknownUrlSchemePolicy: WebEngineSettings.DisallowUnknownUrlSchemes
 
         onLoadingChanged: info => {
+            if (info.status === WebEngineLoadingInfo.LoadStartedStatus) {
+                ++root.loadSerial;
+                audioProbeAgain.stop();
+            }
             root.player.pageLoadingChanged(info);
             if (info.status === WebEngineLoadingInfo.LoadSucceededStatus) {
                 runJavaScript(webGlProbe, WebEngineScript.ApplicationWorld,
                               result => root.player.webGlProbed(String(result)));
+                root.probeAudioListener();
+                audioProbeAgain.restart();
             }
         }
 
@@ -259,6 +276,14 @@ Window {
         visible: false
         cache: false
         fillMode: Image.Stretch
+    }
+
+    // Many pages define livelyAudioListener from a deferred or module script, after the load has finished.
+    Timer {
+        id: audioProbeAgain
+
+        interval: 2000
+        onTriggered: root.probeAudioListener()
     }
 
     Timer {

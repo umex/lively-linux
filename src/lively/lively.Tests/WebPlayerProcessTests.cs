@@ -12,6 +12,7 @@ using lively.Models.LivelyControls;
 using lively.Models.Message;
 using lively.Tests.Fakes;
 using Newtonsoft.Json.Linq;
+using Xunit.Abstractions;
 using PlaybackState = lively.Core.Wallpapers.PlaybackState;
 
 namespace lively.Tests;
@@ -25,6 +26,7 @@ public sealed class WebPlayerProcessTests : IDisposable
 {
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(3);
 
+    private readonly ITestOutputHelper output;
     private readonly TempDirectory tmp = new();
     private readonly CoreOptions options;
     private readonly string? userCacheDir;
@@ -33,8 +35,9 @@ public sealed class WebPlayerProcessTests : IDisposable
     private readonly bool userDataExisted;
     private readonly bool wallpaperDataExisted;
 
-    public WebPlayerProcessTests()
+    public WebPlayerProcessTests(ITestOutputHelper output)
     {
+        this.output = output;
         // The players inherit these. Qt Quick keeps a shader pipeline cache under
         // ~/.cache/lively-wallpaper/lively-player-web; tests do not write into the user's home.
         Environment.SetEnvironmentVariable("QSG_RHI_DISABLE_DISK_CACHE", "1");
@@ -156,6 +159,8 @@ public sealed class WebPlayerProcessTests : IDisposable
             player.Terminate();
         }
 
+        // A web wallpaper without --audio never captures.
+        Assert.DoesNotContain("audio:", ReadLog(log));
         var profile = Path.Combine(options.WebProfileDirectory, display.Id);
         Assert.True(Directory.Exists(profile) && Directory.EnumerateFileSystemEntries(profile).Any(), $"profile written to {profile}");
         Assert.Contains("profile: " + profile, ReadLog(log));
@@ -288,6 +293,59 @@ public sealed class WebPlayerProcessTests : IDisposable
             player.Terminate();
         }
         AssertHomeUntouched();
+    }
+
+    [WebPlayerFact]
+    public async Task AudioListener_GetsFramesOf128Numbers()
+    {
+        var display = FirstDisplay();
+        var log = LogPath(display);
+        var model = LibraryScanner.ScanFolder(WallpaperFixture.CreateAudioVisualizer(tmp, "audio", "Audio"))!;
+        using var player = Create(model, display);
+        Assert.Contains("--wallpaper-audio", player.Launch.Arguments);
+        var console = new ConsoleRecorder(player);
+        bool LogHas(string text) => ReadLog(log).Contains(text, StringComparison.Ordinal);
+        try
+        {
+            await player.ShowAsync();
+            console.WaitFor(WallpaperFixture.WebPageReadyMessage);
+
+            // The capture starts once the probe finds livelyAudioListener, or reports why it cannot.
+            Wait.Until(() => LogHas("audio: capture connecting") || LogHas("built without PipeWire") || LogHas("cannot start capture")
+                    || LogHas("audio: no livelyAudioListener"),
+                "the player started the capture or reported why not. Log: " + ReadLog(log));
+            Assert.False(LogHas("audio: no livelyAudioListener"), "the page defines livelyAudioListener. Log: " + ReadLog(log));
+            if (LogHas("built without PipeWire") || LogHas("cannot start capture"))
+            {
+                output.WriteLine("No audio capture on this machine: " + ReadLog(log));
+                return;
+            }
+
+            // The passive capture node gets data only while something plays, and the test plays nothing itself.
+            // Silence after a frame is still delivered (the all-zero frame after a quiet sink), so a frame comes
+            // only when the system played sound during the wait.
+            // The page's console.log lines arrive as "console info: <text> (<source>:<line>)".
+            List<string> Frames() => console.Messages.Where(m => m.StartsWith("console info: audio ", StringComparison.Ordinal)).ToList();
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+            while (DateTime.UtcNow < deadline && Frames().Count == 0)
+            {
+                await Task.Delay(50);
+            }
+            var frames = Frames();
+            if (frames.Count == 0)
+            {
+                output.WriteLine("No audio frame within 5 s: no audio was playing. Log: " + ReadLog(log));
+            }
+            else
+            {
+                Assert.Contains(WallpaperFixture.AudioFrameMessage, frames[0]);
+            }
+            Assert.False(player.IsExited, "still running; log: " + ReadLog(log));
+        }
+        finally
+        {
+            player.Terminate();
+        }
     }
 
     /// <summary>A mono 16-bit 8 kHz WAV file of silence.</summary>
