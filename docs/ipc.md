@@ -66,16 +66,21 @@ handlers in `lively.Core` and `lively`). The constants live in `lively.Common/Co
 | `ImportVideo` | `s` (path) → `s` (folder) | Copies the video at the absolute `path` into a new folder under `library/wallpapers` (with `thumbnail.jpg` and a `LivelyInfo.json` of type `video`) and returns that folder. The folder name is the file name in lower case `a-z0-9-` (at most 60 characters), with `-2`, `-3`, … when taken. Needs `ffmpeg` and `ffprobe` on the daemon's PATH. No signal is sent; the caller adds the folder to its library. |
 | `ImportWeb` | `s` (path) → `s` (folder) | Copies a web page into a new folder under `library/wallpapers` and returns that folder. An `.html`/`.htm` file is copied alone. A folder is copied with its subfolders; its page is `index.html`, else `index.htm`, else its only top-level HTML file (none or several is an error). The title is the page's `<title>` (first 64 KiB, at most 100 characters), else the file or folder name. A folder that already has a `LivelyInfo.json` of type `web` or `webaudio` keeps it (other types are refused). A folder that is or contains the library is refused. Symbolic links to directories, and links that leave the folder, are skipped. `LivelyInfo.json` is written last, without a thumbnail. |
 | `AddUrl` | `s` (url) → `s` (folder) | Adds an absolute `http`/`https` address with a host as a new `url` wallpaper (`FileName` is the normalized address, the title is host and path) and returns its folder. No network access. Addresses with a user name or password are refused; error messages and logs never contain them. The same address twice gives two folders. |
+| `GetWallpaperProperties` | `s` (display) → `s` (properties) | The `LivelyProperties.json` text of the wallpaper on `display` with the user's values for that display (a per display copy, created from the wallpaper's file on first use). |
+| `SetWallpaperProperty` | `sss` (display, name, value) → | Sets property `name` from `value`, a JSON literal (`75`, `true`, `"#FF8800"`, `"file.jpg"`; `null` presses a button), saves it in the display's copy (not for buttons) and sends it to that display's player only. A slider value outside its range is clamped. |
+| `ResetWallpaperProperties` | `s` (display) → | Replaces the display's copy with the wallpaper's own values and sends the player the `lp_button` `lively_default_settings_reload` (`IsDefault`). |
 | `Quit` | → | Closes the wallpapers (the layout is kept) and exits the daemon. |
 | signal `WallpaperChanged` | `ss` (display, folder) | A wallpaper started, or closed when `folder` is `""`. Sent for every change, also for those made by other clients, restores and crashed players. |
 | signal `DisplaysChanged` | | The display list changed; call `GetDisplays`. |
 | signal `Error` | `ss` (display, message) | A player failed to load or exited unexpectedly. |
 | signal `PausedChanged` | `b` (paused) | The paused state changed (sent only on a change). |
 | signal `WallpaperUpdated` | `s` (folder) | The `LivelyInfo.json` of a wallpaper folder changed; reload that folder. Sent when a web wallpaper got its thumbnail ([Thumbnails](#thumbnails-of-web-wallpapers)). |
+| signal `WallpaperPropertiesChanged` | `s` (display) | The properties of the wallpaper on `display` were set or reset (by any client); call `GetWallpaperProperties`. |
 
 Rules:
 
-- **`""` means the primary display** for `SetWallpaper` and `CloseWallpaper`.
+- **`""` means the primary display** for `SetWallpaper`, `CloseWallpaper` and the three properties
+  methods.
 - The primary display is the first output of `kde_output_order_v1` (KDE's priority order,
   `kscreen-doctor` "priority 1") when the compositor advertises it, else the output named by
   `kde_primary_output_v1`. Without either (core Wayland has no primary concept), or when the named
@@ -98,6 +103,8 @@ Rules:
 | `io.github.lively_linux.Error.PlayerFailed` | The wallpaper file is missing, the player could not start, reported `Success:false`, exited early, or did not load within 15 s. |
 | `io.github.lively_linux.Error.InvalidSettings` | `SetSettings` got malformed JSON or not a JSON object. |
 | `io.github.lively_linux.Error.ImportFailed` | `ImportVideo` got a relative or missing path, the file has no video stream, or ffmpeg/ffprobe is missing or failed; `ImportWeb` found no usable page or a refused folder; `AddUrl` got no absolute http(s) address. Nothing is left in the library. |
+| `io.github.lively_linux.Error.NoProperties` | No wallpaper runs on the display, or it has no (valid) `LivelyProperties.json`. |
+| `io.github.lively_linux.Error.InvalidProperty` | `SetWallpaperProperty` got an unknown or read-only property (label), a value that is not a JSON literal, or one the property does not accept. |
 | `io.github.lively_linux.Error.Failed` | Anything else, for example a call that arrives while the daemon shuts down. |
 
 ### Settings JSON

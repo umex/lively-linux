@@ -4,7 +4,7 @@
   <!--
     Core of lively-linux, owned by lively-daemon as io.github.lively_linux.Daemon
     at /io/github/lively_linux/Core. Errors: io.github.lively_linux.Error.{WallpaperNotFound,
-    DisplayNotFound, PlayerFailed, InvalidSettings, ImportFailed, Failed}. See docs/ipc.md.
+    DisplayNotFound, PlayerFailed, InvalidSettings, ImportFailed, NoProperties, InvalidProperty, Failed}. See docs/ipc.md.
   -->
   <interface name="io.github.lively_linux.Core1">
     <!-- (id, description, (x, y, width, height), scale, primary) -->
@@ -53,6 +53,28 @@
       <arg name="url" type="s" direction="in"/>
       <arg name="folder" type="s" direction="out"/>
     </method>
+    <!--
+      LivelyProperties.json (as JSON text) of the wallpaper on the display, with the user's values for that display;
+      display "" = primary. NoProperties when no wallpaper runs there or it has no LivelyProperties.json.
+    -->
+    <method name="GetWallpaperProperties">
+      <arg name="display" type="s" direction="in"/>
+      <arg name="properties" type="s" direction="out"/>
+    </method>
+    <!--
+      sets one property of the wallpaper on the display (display "" = primary), saves it and sends it to that
+      display's player; value is a JSON literal (75, true, 2, "#FF8800", "file.jpg"), null to press a button.
+      InvalidProperty for an unknown or read-only property, invalid JSON or a value it does not accept.
+    -->
+    <method name="SetWallpaperProperty">
+      <arg name="display" type="s" direction="in"/>
+      <arg name="name" type="s" direction="in"/>
+      <arg name="value" type="s" direction="in"/>
+    </method>
+    <!-- restores the wallpaper's own values on the display (display "" = primary) and tells its player -->
+    <method name="ResetWallpaperProperties">
+      <arg name="display" type="s" direction="in"/>
+    </method>
     <method name="Quit"/>
     <!-- folder "" = closed -->
     <signal name="WallpaperChanged">
@@ -71,6 +93,10 @@
     <!-- the LivelyInfo.json of a wallpaper folder changed (a web wallpaper got its thumbnail); reload that folder -->
     <signal name="WallpaperUpdated">
       <arg name="folder" type="s"/>
+    </signal>
+    <!-- the properties of the wallpaper on the display were set or reset; call GetWallpaperProperties again -->
+    <signal name="WallpaperPropertiesChanged">
+      <arg name="display" type="s"/>
     </signal>
   </interface>
 </node>

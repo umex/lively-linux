@@ -1,5 +1,6 @@
 using lively.Ipc;
 using lively.Models;
+using Tmds.DBus.Protocol;
 
 namespace lively.Tests.Fakes;
 
@@ -23,12 +24,14 @@ public sealed class FakeCoreClient : ICoreClient
     public event EventHandler<CoreErrorEventArgs>? Error;
     public event EventHandler<bool>? PausedChanged;
     public event EventHandler<CoreWallpaperUpdatedEventArgs>? WallpaperUpdated;
+    public event EventHandler<string>? WallpaperPropertiesChanged;
 
     public void RaiseWallpaperChanged(string display, string? folder) => WallpaperChanged?.Invoke(this, new CoreWallpaperChangedEventArgs(display, folder));
     public void RaiseDisplaysChanged() => DisplaysChanged?.Invoke(this, EventArgs.Empty);
     public void RaiseError(string display, string message) => Error?.Invoke(this, new CoreErrorEventArgs(display, message));
     public void RaisePausedChanged(bool paused) => PausedChanged?.Invoke(this, paused);
     public void RaiseWallpaperUpdated(string folder) => WallpaperUpdated?.Invoke(this, new CoreWallpaperUpdatedEventArgs(folder));
+    public void RaiseWallpaperPropertiesChanged(string display) => WallpaperPropertiesChanged?.Invoke(this, display);
 
     public Task ConnectAsync(CancellationToken ct = default)
     {
@@ -92,6 +95,28 @@ public sealed class FakeCoreClient : ICoreClient
         await Record("AddUrl", url);
         return ImportResultFolder;
     }
+
+    /// <summary>
+    /// LivelyProperties.json text per display id, returned by GetWallpaperPropertiesAsync; a display without an
+    /// entry fails with <see cref="CoreErrors.NoProperties"/> like the core.
+    /// </summary>
+    public Dictionary<string, string> Properties { get; } = [];
+
+    /// <summary>Recorded as ("GetWallpaperProperties", display, "").</summary>
+    public async Task<string> GetWallpaperPropertiesAsync(string displayId)
+    {
+        await Record("GetWallpaperProperties", displayId);
+        return Properties.TryGetValue(displayId, out var json)
+            ? json
+            : throw new DBusErrorReplyException(CoreErrors.NoProperties, $"No wallpaper with properties on display \"{displayId}\".");
+    }
+
+    /// <summary>Recorded as ("SetWallpaperProperty", display, "name=valueJson").</summary>
+    public Task SetWallpaperPropertyAsync(string displayId, string name, string valueJson) =>
+        Record("SetWallpaperProperty", displayId, $"{name}={valueJson}");
+
+    /// <summary>Recorded as ("ResetWallpaperProperties", display, "").</summary>
+    public Task ResetWallpaperPropertiesAsync(string displayId) => Record("ResetWallpaperProperties", displayId);
 
     public Task QuitAsync() => Record("Quit");
 

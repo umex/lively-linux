@@ -40,6 +40,8 @@ namespace lively.Ipc
 
         public event EventHandler<CoreWallpaperUpdatedEventArgs>? WallpaperUpdated;
 
+        public event EventHandler<string>? WallpaperPropertiesChanged;
+
         public async Task ConnectAsync(CancellationToken ct = default)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -65,6 +67,10 @@ namespace lively.Ipc
             ct.ThrowIfCancellationRequested();
             watchers.Add(await proxy.WatchWallpaperUpdatedAsync(
                 folder => Post(() => WallpaperUpdated?.Invoke(this, new CoreWallpaperUpdatedEventArgs(folder))),
+                emitOnCapturedContext: false).ConfigureAwait(false));
+            ct.ThrowIfCancellationRequested();
+            watchers.Add(await proxy.WatchWallpaperPropertiesChangedAsync(
+                display => Post(() => WallpaperPropertiesChanged?.Invoke(this, display)),
                 emitOnCapturedContext: false).ConfigureAwait(false));
             connected = true;
         }
@@ -129,6 +135,26 @@ namespace lively.Ipc
         {
             ArgumentNullException.ThrowIfNull(url);
             return proxy.AddUrlAsync(url);
+        }
+
+        public Task<string> GetWallpaperPropertiesAsync(string displayId)
+        {
+            ArgumentNullException.ThrowIfNull(displayId);
+            return proxy.GetWallpaperPropertiesAsync(displayId);
+        }
+
+        public Task SetWallpaperPropertyAsync(string displayId, string name, string valueJson)
+        {
+            ArgumentNullException.ThrowIfNull(displayId);
+            ArgumentNullException.ThrowIfNull(name);
+            ArgumentNullException.ThrowIfNull(valueJson);
+            return proxy.SetWallpaperPropertyAsync(displayId, name, valueJson);
+        }
+
+        public Task ResetWallpaperPropertiesAsync(string displayId)
+        {
+            ArgumentNullException.ThrowIfNull(displayId);
+            return proxy.ResetWallpaperPropertiesAsync(displayId);
         }
 
         public Task QuitAsync() => proxy.QuitAsync();
