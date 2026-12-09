@@ -8,6 +8,7 @@ using lively.Core.Display.Wayland;
 using lively.Core.Library;
 using lively.Core.Wallpapers;
 using lively.Models;
+using lively.Models.LivelyControls;
 using lively.Models.Message;
 using lively.Tests.Fakes;
 using Newtonsoft.Json.Linq;
@@ -30,6 +31,7 @@ public sealed class WebPlayerProcessTests : IDisposable
     private readonly bool userCacheExisted;
     private readonly string userDataDir;
     private readonly bool userDataExisted;
+    private readonly bool wallpaperDataExisted;
 
     public WebPlayerProcessTests()
     {
@@ -44,12 +46,14 @@ public sealed class WebPlayerProcessTests : IDisposable
             PlayerLogDirectory = tmp.CreateDirectory("logs"),
             WebProfileDirectory = tmp.Combine("WebEngine"),
             WallpapersDirectory = tmp.CreateDirectory("library", "wallpapers"),
+            WallpaperDataDirectory = tmp.Combine("library", "saveData", "wpdata"),
         };
         userCacheDir = Path.Combine(Constants.CommonPaths.CacheDir, "lively-player-web");
         userCacheExisted = Directory.Exists(userCacheDir);
         // Where QtWebEngine puts a named profile without a storage path.
         userDataDir = Path.Combine(Constants.CommonPaths.AppDataDir, "lively-player-web");
         userDataExisted = Directory.Exists(userDataDir);
+        wallpaperDataExisted = Directory.Exists(Constants.CommonPaths.WallpaperDataDir);
     }
 
     public void Dispose()
@@ -86,6 +90,10 @@ public sealed class WebPlayerProcessTests : IDisposable
         if (!userDataExisted)
         {
             Assert.False(Directory.Exists(userDataDir), $"{userDataDir} was created");
+        }
+        if (!wallpaperDataExisted)
+        {
+            Assert.False(Directory.Exists(Constants.CommonPaths.WallpaperDataDir), $"{Constants.CommonPaths.WallpaperDataDir} was created");
         }
     }
 
@@ -194,6 +202,92 @@ public sealed class WebPlayerProcessTests : IDisposable
         {
             player.Terminate();
         }
+    }
+
+    /// <summary>The console text of a livelyPropertyListener call of the properties fixture page.</summary>
+    private static string Prop(string nameAndValue) => "prop " + nameAndValue + " (";
+
+    private (ProcessWallpaperPlayer Player, string Copy) CreatePropertiesPlayer(DisplayMonitor display)
+    {
+        var model = LibraryScanner.ScanFolder(WallpaperFixture.CreateLivelyProperties(tmp, "props", "Props", arguments: "--pause-event true"))!;
+        var player = Create(model, display);
+        var args = player.Launch.Arguments.ToList();
+        Assert.Equal("true", args[args.IndexOf("--wallpaper-pause-event") + 1]);
+        var copy = args[args.IndexOf("--wallpaper-property") + 1];
+        Assert.StartsWith(options.WallpaperDataDirectory + Path.DirectorySeparatorChar, copy);
+        Assert.True(File.Exists(copy));
+        return (player, copy);
+    }
+
+    [WebPlayerFact]
+    public async Task LivelyProperties_AreRestoredAtLoadAndFollowLpMessages()
+    {
+        var display = FirstDisplay();
+        var log = LogPath(display);
+        var (player, copy) = CreatePropertiesPlayer(display);
+        using var _ = player;
+        var console = new ConsoleRecorder(player);
+        try
+        {
+            await player.ShowAsync();
+            foreach (var value in new[] { "speed=50", "glow=true", "mode=1", "tint=\"#FF8800\"", "caption=\"hello\"", "bg=\"images/one.jpg\"" })
+            {
+                console.WaitFor(Prop(value));
+            }
+            console.WaitFor(WallpaperFixture.WebPageReadyMessage);
+            Assert.DoesNotContain(console.Messages, m => m.Contains("prop shuffle", StringComparison.Ordinal) || m.Contains("prop info", StringComparison.Ordinal));
+
+            player.SendMessage(new LivelySlider { Name = "speed", Value = 75, Step = 1 });
+            console.WaitFor(Prop("speed=75"));
+            player.SendMessage(new LivelyButton { Name = "shuffle" });
+            console.WaitFor(Prop("shuffle=true"));
+
+            // "Restore default": the core resets the copy, then the player restores every value from it.
+            var store = new LivelyPropertiesStore(options.WallpaperDataDirectory);
+            var doc = store.Read(copy);
+            doc.SetValue("speed", new JValue(10));
+            store.Write(copy, doc);
+            player.SendMessage(new LivelyButton { Name = LivelyPropertiesDocument.ResetButtonName, IsDefault = true });
+            console.WaitFor(Prop("speed=10"));
+            Assert.False(player.IsExited, "still running; log: " + ReadLog(log));
+        }
+        finally
+        {
+            player.Terminate();
+        }
+        AssertHomeUntouched();
+    }
+
+    [WebPlayerFact]
+    public async Task PauseEvent_AndHeldPropertyCalls()
+    {
+        var display = FirstDisplay();
+        var log = LogPath(display);
+        var (player, _) = CreatePropertiesPlayer(display);
+        using var __ = player;
+        var console = new ConsoleRecorder(player);
+        try
+        {
+            await player.ShowAsync();
+            console.WaitFor(Prop("speed=50"));
+            console.WaitFor(WallpaperFixture.WebPageReadyMessage);
+
+            player.Pause();
+            console.WaitFor("playback {\"IsPaused\":true}");
+            player.SendMessage(new LivelySlider { Name = "speed", Value = 20, Step = 1 });
+            Wait.Until(() => ReadLog(log).Contains("page call held: prop:speed", StringComparison.Ordinal), "the call was held. Log: " + ReadLog(log));
+            await Task.Delay(300);
+            Assert.DoesNotContain(console.Messages, m => m.Contains(Prop("speed=20"), StringComparison.Ordinal));
+
+            player.Play();
+            console.WaitFor(Prop("speed=20"));
+            console.WaitFor("playback {\"IsPaused\":false}");
+        }
+        finally
+        {
+            player.Terminate();
+        }
+        AssertHomeUntouched();
     }
 
     /// <summary>A mono 16-bit 8 kHz WAV file of silence.</summary>

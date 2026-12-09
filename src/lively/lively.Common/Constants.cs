@@ -32,6 +32,11 @@ namespace lively.Common
             /// Default wallpaper library location, wallpapers are in the "wallpapers" subdirectory.
             /// </summary>
             public static string LibraryDir { get; } = Path.Combine(AppDataDir, "library");
+            /// <summary>
+            /// Per wallpaper and display copies of LivelyProperties.json (upstream's SaveData/wpdata).
+            /// ~/.local/share/lively-wallpaper/library/saveData/wpdata
+            /// </summary>
+            public static string WallpaperDataDir { get; } = Path.Combine(LibraryDir, "saveData", "wpdata");
             public static string LogDir { get; } = Path.Combine(StateDir, "logs");
             public static string TempDir { get; } = Path.Combine(CacheDir, "temp");
             public static string TempCefDir { get; } = Path.Combine(CacheDir, "Cef");

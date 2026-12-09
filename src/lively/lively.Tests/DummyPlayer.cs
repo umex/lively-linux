@@ -46,6 +46,12 @@ public sealed class ConsoleRecorder
     {
         Wait.Until(() => condition(Messages), because + " Got: " + string.Join(" | ", Messages));
     }
+
+    /// <summary>Waits for a console message containing <paramref name="text"/>.</summary>
+    public void WaitFor(string text)
+    {
+        WaitFor(m => m.Any(x => x.Contains(text, StringComparison.Ordinal)), "a console message containing \"" + text + "\".");
+    }
 }
 
 public static class Wait

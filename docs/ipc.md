@@ -235,6 +235,19 @@ to the daemon, else `dotnet <player>.dll`:
 
 For `url` wallpapers `--wallpaper-url` is the address; for other types an absolute path.
 
+The free-text `Arguments` of the wallpaper's `LivelyInfo.json` are passed too, as upstream does:
+each `--name` becomes `--wallpaper-name` (`"--audio --pause-event true"` gives
+`--wallpaper-audio --wallpaper-pause-event true`), a word without `--` is kept only as the value
+right after a kept option, and the names the core sets itself (`url`, `type`, `display`,
+`geometry`, `volume`, `backend`, `output`, `desktop`, `property`) are dropped with their value.
+They come first, so the core's own options (later on the command line) win.
+
+`--wallpaper-property` names a copy per wallpaper and display,
+`~/.local/share/lively-wallpaper/library/saveData/wpdata/<wallpaper folder>/<display>/LivelyProperties.json`,
+made from the wallpaper's file when missing. On each start it is merged with the wallpaper's
+file: controls added or removed by the wallpaper follow it, the saved values still valid are
+kept, and an unreadable copy is replaced. The wallpaper's own file is never written.
+
 Players must ignore `--wallpaper-*` arguments they do not know. For tests the dummy player also
 takes `--dummy-load-delay <ms>`, `--dummy-hang` and `--dummy-fail`.
 
