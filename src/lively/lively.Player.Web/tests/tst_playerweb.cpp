@@ -99,6 +99,9 @@ private slots:
     void options_pauseEventFalse();
     void options_pauseEventBadValueIsFalse();
     void options_propertyPath();
+    void options_audioBareIsTrue();
+    void options_audioFalse();
+    void options_audioBadValueIsFalse();
 
     void fft_matchesNaiveDft();
     void spectrum_fullScaleSineIsOneAtItsBin();
@@ -413,6 +416,42 @@ void TestPlayerWeb::options_propertyPath()
     QVERIFY(o.error.isEmpty());
     QCOMPARE(o.propertyPath, u"/tmp/props/LivelyProperties.json"_s);
     QVERIFY(o.warnings.isEmpty());
+}
+
+void TestPlayerWeb::options_audioBareIsTrue()
+{
+    QVERIFY(!parseWith({}).audio);
+
+    // Last, and followed by another option, which still applies.
+    Options o = parseWith({u"--wallpaper-audio"_s});
+    QVERIFY(o.error.isEmpty());
+    QVERIFY(o.audio);
+    o = parseWith({u"--wallpaper-audio"_s, u"--wallpaper-volume"_s, u"40"_s});
+    QVERIFY(o.audio);
+    QCOMPARE(o.volume, 40);
+    QVERIFY(o.warnings.isEmpty());
+
+    QVERIFY(parseWith({u"--wallpaper-audio"_s, u"true"_s}).audio);
+    QVERIFY(parseWith({u"--wallpaper-audio"_s, u"TRUE"_s}).audio);
+    QVERIFY(parseWith({u"--wallpaper-audio"_s, u"1"_s}).audio);
+}
+
+void TestPlayerWeb::options_audioFalse()
+{
+    for (const QString &value : {u"false"_s, u"False"_s, u"0"_s}) {
+        const Options o = parseWith({u"--wallpaper-audio"_s, value});
+        QVERIFY2(!o.audio, qPrintable(value));
+        QVERIFY(o.warnings.isEmpty());
+    }
+}
+
+void TestPlayerWeb::options_audioBadValueIsFalse()
+{
+    const Options o = parseWith({u"--wallpaper-audio"_s, u"yes"_s});
+    QVERIFY(o.error.isEmpty());
+    QVERIFY(!o.audio);
+    QCOMPARE(o.warnings.size(), 1);
+    QVERIFY2(o.warnings.first().contains(u"--wallpaper-audio \"yes\""_s), qPrintable(o.warnings.first()));
 }
 
 void TestPlayerWeb::fft_matchesNaiveDft()

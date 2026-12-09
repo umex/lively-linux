@@ -32,8 +32,9 @@ jobs:
     container: fedora:latest
     steps:
       - uses: actions/checkout@v4
+      # pipewire-devel builds the audio capture; the unit tests do not need a PipeWire server.
       - name: Install build dependencies
-        run: dnf install -y gcc-c++ cmake qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwebengine-devel layer-shell-qt-devel
+        run: dnf install -y gcc-c++ cmake qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwebengine-devel layer-shell-qt-devel pipewire-devel
       - run: cmake -S src/lively/lively.Player.Web -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --parallel "$(nproc)"
       - run: ctest --test-dir build --output-on-failure

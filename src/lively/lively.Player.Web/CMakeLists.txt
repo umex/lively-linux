@@ -19,6 +19,7 @@ qt_standard_project_setup(REQUIRES 6.8)
 include(GNUInstallDirs)
 
 option(LIVELY_WEB_TESTS "Build the unit tests" ON)
+option(LIVELY_WEB_AUDIO "Audio data for visualizers through PipeWire" ON)
 
 # Warnings and the Qt string rules of every target here.
 function(lively_web_target_options target)
@@ -58,6 +59,29 @@ qt_add_qml_module(lively-player-web
 )
 
 lively_web_target_options(lively-player-web)
+
+# Audio data for livelyAudioListener is optional: without libpipewire-0.3 the player builds with a stub capture
+# that reports itself unavailable. lively.Player.Web.proj looks for the "lively-player-web audio: missing" line in
+# the configure log (a STATUS line, as CMake wraps the text of warnings) to warn that PipeWire was not found.
+if(LIVELY_WEB_AUDIO)
+    pkg_check_modules(PipeWire IMPORTED_TARGET libpipewire-0.3)
+endif()
+if(LIVELY_WEB_AUDIO AND PipeWire_FOUND)
+    target_sources(lively-player-web PRIVATE AudioCapture.h AudioCapture.cpp)
+    target_link_libraries(lively-player-web PRIVATE PkgConfig::PipeWire)
+    target_compile_definitions(lively-player-web PRIVATE LIVELY_WEB_AUDIO)
+    message(STATUS "Audio data: PipeWire ${PipeWire_VERSION}")
+    message(STATUS "lively-player-web audio: on")
+else()
+    target_sources(lively-player-web PRIVATE AudioCapture.h AudioCaptureStub.cpp)
+    if(LIVELY_WEB_AUDIO)
+        message(WARNING "libpipewire-0.3 not found: lively-player-web is built without audio data for visualizers (LIVELY_WEB_AUDIO=OFF to silence this)")
+        message(STATUS "lively-player-web audio: missing")
+    else()
+        message(STATUS "Audio data: off (LIVELY_WEB_AUDIO=OFF)")
+        message(STATUS "lively-player-web audio: off")
+    endif()
+endif()
 
 target_link_libraries(lively-player-web PRIVATE
     lively-player-web-core
