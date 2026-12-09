@@ -25,12 +25,13 @@ namespace lively.Core.DBus
         private readonly ISettingsService settingsService;
         private readonly VideoImporter importer;
         private readonly WebImporter webImporter;
+        private readonly WallpaperPropertiesService propertiesService;
         private readonly Action quit;
         private bool attached;
 
         public CoreDBusHandler(DBusConnection connection, string path, IWallpaperService wallpaperService,
             IDisplayManager displayManager, ISettingsService settingsService, VideoImporter importer,
-            WebImporter webImporter, Action quit)
+            WebImporter webImporter, WallpaperPropertiesService propertiesService, Action quit)
             : base(connection, path, handlesChildPaths: false, synchronizationContext: new SynchronizationContext())
         {
             this.wallpaperService = wallpaperService;
@@ -38,6 +39,7 @@ namespace lively.Core.DBus
             this.settingsService = settingsService;
             this.importer = importer;
             this.webImporter = webImporter;
+            this.propertiesService = propertiesService;
             this.quit = quit;
         }
 
@@ -53,6 +55,7 @@ namespace lively.Core.DBus
             wallpaperService.WallpaperError += OnWallpaperError;
             wallpaperService.PausedChanged += OnPausedChanged;
             wallpaperService.WallpaperUpdated += OnWallpaperUpdated;
+            propertiesService.Changed += OnPropertiesChanged;
             displayManager.DisplaysChanged += OnDisplaysChanged;
         }
 
@@ -67,6 +70,7 @@ namespace lively.Core.DBus
             wallpaperService.WallpaperError -= OnWallpaperError;
             wallpaperService.PausedChanged -= OnPausedChanged;
             wallpaperService.WallpaperUpdated -= OnWallpaperUpdated;
+            propertiesService.Changed -= OnPropertiesChanged;
             displayManager.DisplaysChanged -= OnDisplaysChanged;
         }
 
@@ -179,6 +183,35 @@ namespace lively.Core.DBus
             return await RunImportAsync(() => Task.FromResult(webImporter.AddUrl(url))).ConfigureAwait(false);
         }
 
+        public async ValueTask<string> GetWallpaperPropertiesAsync(string display)
+        {
+            var id = ResolveDisplay(display).Id;
+            return await RunPropertiesAsync(() => propertiesService.GetAsync(id)).ConfigureAwait(false);
+        }
+
+        public async ValueTask SetWallpaperPropertyAsync(string display, string name, string value)
+        {
+            var id = ResolveDisplay(display).Id;
+            // Not the value: a textbox may hold anything.
+            Logger.Info($"D-Bus SetWallpaperProperty {name} on {id}.");
+            await RunPropertiesAsync(async () =>
+            {
+                await propertiesService.SetAsync(id, name, value).ConfigureAwait(false);
+                return true;
+            }).ConfigureAwait(false);
+        }
+
+        public async ValueTask ResetWallpaperPropertiesAsync(string display)
+        {
+            var id = ResolveDisplay(display).Id;
+            Logger.Info($"D-Bus ResetWallpaperProperties on {id}.");
+            await RunPropertiesAsync(async () =>
+            {
+                await propertiesService.ResetAsync(id).ConfigureAwait(false);
+                return true;
+            }).ConfigureAwait(false);
+        }
+
         public ValueTask QuitAsync()
         {
             Logger.Info("D-Bus Quit.");
@@ -214,6 +247,20 @@ namespace lively.Core.DBus
             catch (ImportException e)
             {
                 throw new DBusErrorReplyException(CoreErrors.ImportFailed, e.Message);
+            }
+        }
+
+        /// <summary>Runs a properties call; its <see cref="WallpaperPropertiesException"/> becomes a NoProperties or InvalidProperty error reply.</summary>
+        private static async Task<T> RunPropertiesAsync<T>(Func<Task<T>> call)
+        {
+            try
+            {
+                return await call().ConfigureAwait(false);
+            }
+            catch (WallpaperPropertiesException e)
+            {
+                var name = e.Kind == WallpaperPropertiesError.InvalidProperty ? CoreErrors.InvalidProperty : CoreErrors.NoProperties;
+                throw new DBusErrorReplyException(name, e.Message);
             }
         }
 
@@ -266,6 +313,11 @@ namespace lively.Core.DBus
         private void OnWallpaperUpdated(object? sender, WallpaperUpdatedEventArgs e)
         {
             Connection.EmitWallpaperUpdated(Path, e.FolderPath);
+        }
+
+        private void OnPropertiesChanged(object? sender, string display)
+        {
+            Connection.EmitWallpaperPropertiesChanged(Path, display);
         }
 
         #endregion

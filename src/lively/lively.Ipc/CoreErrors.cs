@@ -23,6 +23,18 @@ namespace lively.Ipc
         /// </summary>
         public const string ImportFailed = Constants.DBus.ErrorPrefix + "ImportFailed";
 
+        /// <summary>
+        /// GetWallpaperProperties, SetWallpaperProperty or ResetWallpaperProperties: no wallpaper runs on the display,
+        /// or it has no (valid) LivelyProperties.json.
+        /// </summary>
+        public const string NoProperties = Constants.DBus.ErrorPrefix + "NoProperties";
+
+        /// <summary>
+        /// SetWallpaperProperty: the property does not exist or cannot be set (label), the value is not a JSON literal,
+        /// or the property does not accept it.
+        /// </summary>
+        public const string InvalidProperty = Constants.DBus.ErrorPrefix + "InvalidProperty";
+
         /// <summary>Anything else, for example a call that arrives while the daemon shuts down.</summary>
         public const string Failed = Constants.DBus.ErrorPrefix + "Failed";
     }

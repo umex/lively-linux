@@ -52,6 +52,27 @@ namespace lively.Ipc
         /// <returns>The new wallpaper folder.</returns>
         Task<string> AddUrlAsync(string url);
 
+        /// <summary>
+        /// The LivelyProperties.json text of the wallpaper on the display, carrying the user's values for that display.
+        /// Throws with <see cref="CoreErrors.NoProperties"/> when no wallpaper runs there or it has no properties.
+        /// </summary>
+        /// <param name="displayId">Display id, or "" for the primary display.</param>
+        Task<string> GetWallpaperPropertiesAsync(string displayId);
+
+        /// <summary>
+        /// Sets one property of the wallpaper on the display, saves it and sends it to that display's player.
+        /// Throws with <see cref="CoreErrors.InvalidProperty"/> for an unknown or read-only property or a value it
+        /// does not accept.
+        /// </summary>
+        /// <param name="displayId">Display id, or "" for the primary display.</param>
+        /// <param name="name">Property name (the key in LivelyProperties.json).</param>
+        /// <param name="valueJson">The value as a JSON literal (75, true, "#FF8800", "file.jpg"); "null" presses a button.</param>
+        Task SetWallpaperPropertyAsync(string displayId, string name, string valueJson);
+
+        /// <summary>Restores the wallpaper's own values on the display.</summary>
+        /// <param name="displayId">Display id, or "" for the primary display.</param>
+        Task ResetWallpaperPropertiesAsync(string displayId);
+
         /// <summary>Asks the daemon to close its wallpapers and exit.</summary>
         Task QuitAsync();
 
@@ -66,5 +87,8 @@ namespace lively.Ipc
 
         /// <summary>A wallpaper folder's LivelyInfo.json changed (a web wallpaper got its thumbnail).</summary>
         event EventHandler<CoreWallpaperUpdatedEventArgs>? WallpaperUpdated;
+
+        /// <summary>The properties of the wallpaper on a display were set or reset; the argument is the display id.</summary>
+        event EventHandler<string>? WallpaperPropertiesChanged;
     }
 }

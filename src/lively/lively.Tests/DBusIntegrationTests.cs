@@ -69,6 +69,7 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
     {
         var server = new CoreDBusServer(wallpaperService, displays, new JsonSettingsService(tmp.Combine("config", "Settings.json")),
             new VideoImporter(tmp.Combine("library", "wallpapers")), new WebImporter(tmp.Combine("library", "wallpapers")),
+            new WallpaperPropertiesService(wallpaperService, new CoreOptions { WallpaperDataDirectory = tmp.Combine("wpdata") }),
             () => Interlocked.Increment(ref quitCalls));
         disposables.Add(server);
         Assert.True(await server.StartAsync(await ConnectAsync(), busName));
@@ -366,6 +367,58 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
     }
 
     [DBusFact]
+    public async Task WallpaperProperties_GetSetReset_RoundTripAndSignal()
+    {
+        await StartAsync();
+        var propertiesChanged = new ConcurrentQueue<string>();
+        client.WallpaperPropertiesChanged += (_, display) => propertiesChanged.Enqueue(display);
+        var props = WallpaperFixture.CreateLivelyProperties(tmp, "props", "Props");
+        await client.SetWallpaperAsync(props, "DP-1");
+        var player = Assert.Single(fakeFactory.Created);
+        static double Speed(string json) => (double)Newtonsoft.Json.Linq.JObject.Parse(json)["speed"]!["value"]!;
+
+        var json = await client.GetWallpaperPropertiesAsync("DP-1");
+        Assert.Contains("\"speed\"", json);
+        Assert.Equal(50, Speed(json));
+        Assert.Equal(json, await client.GetWallpaperPropertiesAsync(""));
+
+        await client.SetWallpaperPropertyAsync("DP-1", "speed", "75");
+        await Wait.UntilAsync(() => propertiesChanged.Contains("DP-1"), "WallpaperPropertiesChanged signal");
+        Assert.Equal(75, Speed(await client.GetWallpaperPropertiesAsync("DP-1")));
+        var slider = Assert.Single(player.Sent.OfType<lively.Models.Message.LivelySlider>());
+        Assert.Equal(("speed", 75.0), (slider.Name, slider.Value));
+
+        await client.SetWallpaperPropertyAsync("", "shuffle", "null");
+        var press = Assert.IsType<lively.Models.Message.LivelyButton>(player.Sent.Last());
+        Assert.Equal(("shuffle", false), (press.Name, press.IsDefault));
+
+        await client.ResetWallpaperPropertiesAsync("DP-1");
+        Assert.Equal(50, Speed(await client.GetWallpaperPropertiesAsync("DP-1")));
+        var reset = Assert.IsType<lively.Models.Message.LivelyButton>(player.Sent.Last());
+        Assert.Equal((lively.Models.LivelyControls.LivelyPropertiesDocument.ResetButtonName, true), (reset.Name, reset.IsDefault));
+        await Wait.UntilAsync(() => propertiesChanged.Count == 3, "a signal for each set and the reset");
+        Assert.Equal(["DP-1", "DP-1", "DP-1"], propertiesChanged);
+    }
+
+    [DBusFact]
+    public async Task WallpaperProperties_Errors()
+    {
+        await StartAsync();
+        await client.SetWallpaperAsync(WallpaperFixture.CreateLivelyProperties(tmp, "props", "Props"), "DP-1");
+        await client.SetWallpaperAsync(rain, "HDMI-A-1");
+
+        Assert.Equal(CoreErrors.NoProperties, await ErrorNameOf(() => client.GetWallpaperPropertiesAsync("HDMI-A-1")));
+        Assert.Equal(CoreErrors.NoProperties, await ErrorNameOf(() => client.SetWallpaperPropertyAsync("HDMI-A-1", "speed", "1")));
+        Assert.Equal(CoreErrors.NoProperties, await ErrorNameOf(() => client.ResetWallpaperPropertiesAsync("HDMI-A-1")));
+        Assert.Equal(CoreErrors.InvalidProperty, await ErrorNameOf(() => client.SetWallpaperPropertyAsync("DP-1", "speed", "fast")));
+        Assert.Equal(CoreErrors.InvalidProperty, await ErrorNameOf(() => client.SetWallpaperPropertyAsync("DP-1", "mode", "7")));
+        Assert.Equal(CoreErrors.InvalidProperty, await ErrorNameOf(() => client.SetWallpaperPropertyAsync("DP-1", "missing", "1")));
+        Assert.Equal(CoreErrors.DisplayNotFound, await ErrorNameOf(() => client.GetWallpaperPropertiesAsync("DP-9")));
+        Assert.Equal(CoreErrors.DisplayNotFound, await ErrorNameOf(() => client.SetWallpaperPropertyAsync("DP-9", "speed", "1")));
+        Assert.Equal(CoreErrors.DisplayNotFound, await ErrorNameOf(() => client.ResetWallpaperPropertiesAsync("DP-9")));
+    }
+
+    [DBusFact]
     public async Task DisplaysChanged_IsSignalled()
     {
         await StartAsync();
@@ -391,7 +444,8 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
     {
         await StartAsync();
         var second = new CoreDBusServer(service, displays, new JsonSettingsService(tmp.Combine("other.json")),
-            new VideoImporter(tmp.Combine("other-wallpapers")), new WebImporter(tmp.Combine("other-wallpapers")), () => { });
+            new VideoImporter(tmp.Combine("other-wallpapers")), new WebImporter(tmp.Combine("other-wallpapers")),
+            new WallpaperPropertiesService(service, new CoreOptions { WallpaperDataDirectory = tmp.Combine("other-wpdata") }), () => { });
         disposables.Add(second);
 
         Assert.False(await second.StartAsync(await ConnectAsync(), busName));

@@ -76,7 +76,10 @@ namespace lively.Common
             public const string CoreInterface = "io.github.lively_linux.Core1";
             public const string UiBusName = "io.github.lively_linux.Lively";
             public const string UiObjectPath = "/io/github/lively_linux/Lively";
-            /// <summary>Followed by WallpaperNotFound, DisplayNotFound, PlayerFailed or InvalidSettings.</summary>
+            /// <summary>
+            /// Followed by WallpaperNotFound, DisplayNotFound, PlayerFailed, InvalidSettings, ImportFailed, NoProperties,
+            /// InvalidProperty or Failed (see lively.Ipc.CoreErrors).
+            /// </summary>
             public const string ErrorPrefix = "io.github.lively_linux.Error.";
         }
         
