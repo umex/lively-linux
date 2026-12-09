@@ -17,7 +17,8 @@ namespace lively.Core
         /// <summary>
         /// Registers the core services as singletons: <see cref="CoreOptions"/>, <see cref="ISettingsService"/>,
         /// <see cref="IWallpaperLayoutStore"/>, <see cref="DesktopSession"/>, <see cref="IDisplayManager"/>,
-        /// <see cref="IDesktopBackend"/>, <see cref="IWallpaperPlayerFactory"/> and <see cref="IWallpaperService"/>.
+        /// <see cref="IDesktopBackend"/>, <see cref="IWallpaperPlayerFactory"/>, <see cref="IWallpaperService"/> and
+        /// <see cref="WallpaperPropertiesService"/>.
         /// The display manager is not started; the host calls <see cref="IDisplayManager.Start"/>.
         /// </summary>
         public static IServiceCollection AddLivelyCore(this IServiceCollection services, Action<CoreOptions>? configure = null)
@@ -34,6 +35,8 @@ namespace lively.Core
             services.AddSingleton(sp => CreateDesktopBackend(options, sp.GetRequiredService<DesktopSession>(), sp.GetRequiredService<WaylandStartupSnapshot>()));
             services.AddSingleton<IWallpaperPlayerFactory, WallpaperPlayerFactory>();
             services.AddSingleton<IWallpaperService, WallpaperService>();
+            // The LivelyProperties.json values of running wallpapers.
+            services.AddSingleton<WallpaperPropertiesService>();
             // Video import into the library (needs ffmpeg/ffprobe on PATH at import time).
             services.AddSingleton(_ => new Library.VideoImporter(options.WallpapersDirectory));
             // HTML pages and website addresses.
