@@ -156,7 +156,8 @@ public sealed class LibraryViewModelTests : IDisposable
         Assert.Equal("Wallpaper closed on DP-2.", vm.StatusMessage);
         core.RaiseError("DP-2", "player crashed");
         Assert.Equal("Error on DP-2: player crashed", vm.StatusMessage);
-        Assert.Equal(3, posted);
+        // Three events, the two WallpaperChanged also posted by the properties panel.
+        Assert.Equal(5, posted);
     }
 
     [Fact]
@@ -641,5 +642,126 @@ public sealed class LibraryViewModelTests : IDisposable
 
         await Wait.UntilAsync(() => vm.Displays.Count == 1, "displays reloaded");
         Assert.Equal("HDMI-A-1", vm.SelectedDisplay?.Id);
+    }
+
+    private async Task<(LibraryViewModel Vm, LibraryModel Props, LibraryModel Rain)> CreateWithPropertiesAsync()
+    {
+        WallpaperFixture.CreateLivelyProperties(tmp, "props", "Props");
+        var vm = await CreateConnectedAsync();
+        var props = vm.LibraryItems.Single(x => x.Title == "Props");
+        var rain = vm.LibraryItems.Single(x => x.Title == "Rain");
+        core.Properties["DP-1"] = WallpaperFixture.LivelyPropertiesSample;
+        return (vm, props, rain);
+    }
+
+    [Fact]
+    public async Task CustomiseSelected_EnabledOnlyWhenTileRunsOnSelectedDisplayWithProperties()
+    {
+        var (vm, props, rain) = await CreateWithPropertiesAsync();
+        vm.SelectedDisplay = vm.Displays.Single(x => x.Id == "DP-1");
+
+        Assert.False(vm.CustomiseSelectedCommand.CanExecute(props)); // not running
+
+        core.RaiseWallpaperChanged("DP-1", props.LivelyInfoFolderPath);
+        core.RaiseWallpaperChanged("DP-2", rain.LivelyInfoFolderPath);
+
+        Assert.True(vm.CustomiseSelectedCommand.CanExecute(props));
+        Assert.False(vm.CustomiseSelectedCommand.CanExecute(null)); // nothing selected
+        vm.SelectedItem = props;
+        Assert.True(vm.CustomiseSelectedCommand.CanExecute(null));
+
+        vm.SelectedDisplay = vm.Displays.Single(x => x.Id == "DP-2");
+        Assert.False(vm.CustomiseSelectedCommand.CanExecute(props)); // runs elsewhere
+        Assert.False(vm.CustomiseSelectedCommand.CanExecute(rain)); // runs here, without LivelyProperties.json
+
+        vm.SelectedDisplay = vm.Displays.Single(x => x.Id == "DP-1");
+        await vm.CustomiseSelectedCommand.ExecuteAsync(props);
+
+        Assert.NotNull(vm.Properties);
+        Assert.True(vm.Properties.IsOpen, vm.Properties.StatusMessage);
+        Assert.Equal(("DP-1", props.LivelyInfoFolderPath, "Props"), (vm.Properties.DisplayId, vm.Properties.WallpaperFolder, vm.Properties.Title));
+        Assert.Equal(["one.jpg", "two.png"], Assert.IsType<FolderDropdownItem>(vm.Properties.Items.Single(x => x.Name == "bg")).Files);
+    }
+
+    [Fact]
+    public async Task CustomiseSelected_UsesPrimaryWhenNoDisplaySelected()
+    {
+        var (vm, props, _) = await CreateWithPropertiesAsync();
+        vm.SelectedDisplay = null;
+        core.Properties["DP-2"] = core.Properties["DP-1"];
+
+        core.RaiseWallpaperChanged("DP-1", props.LivelyInfoFolderPath);
+        Assert.False(vm.CustomiseSelectedCommand.CanExecute(props)); // DP-2 is the primary
+
+        core.RaiseWallpaperChanged("DP-2", props.LivelyInfoFolderPath);
+        Assert.True(vm.CustomiseSelectedCommand.CanExecute(props));
+
+        await vm.CustomiseSelectedCommand.ExecuteAsync(props);
+
+        Assert.Equal("DP-2", vm.Properties!.DisplayId);
+        Assert.True(vm.Properties.IsOpen);
+        Assert.Contains(("GetWallpaperProperties", "DP-2", ""), core.Calls);
+    }
+
+    [Fact]
+    public async Task CustomiseRunning_OpensPanelForRunningWallpaper()
+    {
+        var (vm, props, rain) = await CreateWithPropertiesAsync();
+        vm.SelectedDisplay = vm.Displays.Single(x => x.Id == "DP-1");
+        Assert.False(vm.CustomiseRunningCommand.CanExecute(null)); // nothing runs
+
+        core.RaiseWallpaperChanged("DP-1", rain.LivelyInfoFolderPath);
+        Assert.False(vm.CustomiseRunningCommand.CanExecute(null)); // no LivelyProperties.json
+
+        core.RaiseWallpaperChanged("DP-1", props.LivelyInfoFolderPath);
+        Assert.True(vm.CustomiseRunningCommand.CanExecute(null));
+
+        await vm.CustomiseRunningCommand.ExecuteAsync(null);
+
+        Assert.True(vm.Properties!.IsOpen, vm.Properties.StatusMessage);
+        Assert.Equal("Props", vm.Properties.Title);
+        Assert.NotEmpty(vm.Properties.Items);
+    }
+
+    [Fact]
+    public async Task WallpaperChanged_UpdatesCanExecute()
+    {
+        var (vm, props, rain) = await CreateWithPropertiesAsync();
+        vm.SelectedDisplay = vm.Displays.Single(x => x.Id == "DP-1");
+        vm.SelectedItem = props;
+        var selectedChanged = 0;
+        var runningChanged = 0;
+        vm.CustomiseSelectedCommand.CanExecuteChanged += (_, _) => selectedChanged++;
+        vm.CustomiseRunningCommand.CanExecuteChanged += (_, _) => runningChanged++;
+
+        core.RaiseWallpaperChanged("DP-1", props.LivelyInfoFolderPath);
+
+        Assert.True(selectedChanged > 0);
+        Assert.True(runningChanged > 0);
+        Assert.True(vm.CustomiseSelectedCommand.CanExecute(null));
+        Assert.True(vm.CustomiseRunningCommand.CanExecute(null));
+
+        await vm.CustomiseRunningCommand.ExecuteAsync(null);
+        selectedChanged = 0;
+        core.RaiseWallpaperChanged("DP-1", rain.LivelyInfoFolderPath);
+
+        Assert.True(selectedChanged > 0);
+        Assert.False(vm.CustomiseSelectedCommand.CanExecute(null));
+        Assert.False(vm.CustomiseRunningCommand.CanExecute(null));
+        Assert.False(vm.Properties!.IsOpen); // the panel of the replaced wallpaper closed
+
+        core.RaiseWallpaperChanged("DP-1", null);
+        Assert.False(vm.CustomiseRunningCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public void WithoutCore_CustomiseIsDisabled()
+    {
+        WallpaperFixture.CreateLivelyProperties(tmp, "props", "Props");
+        var vm = new LibraryViewModel(null, [tmp.Path]);
+
+        Assert.Null(vm.Properties);
+        Assert.False(vm.CustomiseSelectedCommand.CanExecute(vm.LibraryItems[0]));
+        Assert.False(vm.CustomiseRunningCommand.CanExecute(null));
     }
 }
