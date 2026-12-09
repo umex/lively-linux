@@ -31,6 +31,7 @@ endfunction()
 
 # The Qt Core-only code shared by the player and the unit tests.
 qt_add_library(lively-player-web-core STATIC
+    AudioSpectrum.h AudioSpectrum.cpp
     LivelyProperties.h LivelyProperties.cpp
     Options.h Options.cpp
     PageScript.h PageScript.cpp
