@@ -230,6 +230,8 @@ to the daemon, else `dotnet <player>.dll`:
 | `--dummy-log <path>` (`lively-player-dummy`) | `~/.local/state/lively-wallpaper/logs/player-dummy-DP-1.log` |
 | `--web-log <path>` (`lively-player-web`) | `~/.local/state/lively-wallpaper/logs/player-web-DP-1.log` |
 | `--web-profile <dir>` (`lively-player-web`) | `~/.cache/lively-wallpaper/WebEngine/DP-1` (one per display) |
+| `--wallpaper-property <path>` (`lively-player-web`) | the display's copy of the wallpaper's `LivelyProperties.json` |
+| `--wallpaper-pause-event [true\|false]` (`lively-player-web`) | `true` (no value is true; also `1`/`0`) |
 
 For `url` wallpapers `--wallpaper-url` is the address; for other types an absolute path.
 
@@ -272,7 +274,8 @@ The core sends `cmd_close` (close), `cmd_suspend` and `cmd_resume` (`SetPaused`,
 `cmd_screenshot` (the thumbnail of a web wallpaper). `cmd_reload` and a mute (`cmd_volume` 0,
 remembering the previous volume) exist in `IWallpaperPlayer` but nothing in the core calls them yet.
 `lively-player-mpv` handles `cmd_close`, `cmd_suspend`, `cmd_resume`, `cmd_volume` and
-`cmd_reload` and logs the others; `lively-player-web` handles those and `cmd_screenshot`;
+`cmd_reload` and logs the others; `lively-player-web` handles those, `cmd_screenshot` and the
+`lp_*` commands (each becomes a `livelyPropertyListener(name, value)` call in the page);
 `lively-player-dummy` logs every command and exits on `cmd_close`. Players echo each command as
 `msg_console` `received <name>`.
 
@@ -453,7 +456,8 @@ it next to the daemon, the UI and the tests.
 Ubuntu 24.04 ships LayerShellQt for Qt 5 only, so the player cannot be built there.
 
 **Arguments:** the `--wallpaper-*` set above (`--wallpaper-output`, else `--wallpaper-display`, is
-required), `--web-log <path>` and `--web-profile <dir>`. `--wallpaper-url` is an absolute path, a
+required), `--web-log <path>`, `--web-profile <dir>`, `--wallpaper-property <path>` and
+`--wallpaper-pause-event [true|false]`. `--wallpaper-url` is an absolute path, a
 `file:` URL or an `http(s)` URL; `--wallpaper-type url` also marks the page as remote. Unknown
 `--wallpaper-*` arguments are ignored, other unknown options are logged.
 

@@ -1,6 +1,7 @@
-// Unit tests of lively-player-web's Qt Core-only helpers (PageScript, LivelyProperties, Protocol).
+// Unit tests of lively-player-web's Qt Core-only helpers (Options, PageScript, LivelyProperties, Protocol).
 
 #include "LivelyProperties.h"
+#include "Options.h"
 #include "PageScript.h"
 #include "Protocol.h"
 
@@ -21,6 +22,13 @@ Command command(const QByteArray &line)
     if (!result.command)
         qFatal("bad test command %s: %s", line.constData(), qPrintable(result.error));
     return *result.command;
+}
+
+// The required arguments plus extra.
+Options parseWith(const QStringList &extra)
+{
+    return Options::parse(QStringList{u"--wallpaper-url"_s, u"/tmp/page/index.html"_s, u"--wallpaper-output"_s,
+                                      u"DP-1"_s} + extra);
 }
 
 const char *dump(const QJsonValue &value)
@@ -57,6 +65,11 @@ private slots:
     void callForCommand_wrongValueTypeIsError();
     void callForCommand_emptyFolderDropdownIsNull();
     void callForCommand_otherTypeIsError();
+
+    void options_pauseEventBareIsTrue();
+    void options_pauseEventFalse();
+    void options_pauseEventBadValueIsFalse();
+    void options_propertyPath();
 
 private:
     void expectCall(const CommandCall &call, const QString &name, const QJsonValue &value);
@@ -316,6 +329,52 @@ void TestPlayerWeb::callForCommand_otherTypeIsError()
 {
     expectError(callForCommand(command(R"({"Type":9,"Volume":50})")), u"cmd_volume"_s);
     expectError(callForCommand(command(R"({"Type":10})")), u"lsp_perfcntr"_s);
+}
+
+void TestPlayerWeb::options_pauseEventBareIsTrue()
+{
+    QVERIFY(!parseWith({}).pauseEvent);
+
+    // Last, and followed by another option, which still applies.
+    Options o = parseWith({u"--wallpaper-pause-event"_s});
+    QVERIFY(o.error.isEmpty());
+    QVERIFY(o.pauseEvent);
+    o = parseWith({u"--wallpaper-pause-event"_s, u"--wallpaper-volume"_s, u"40"_s});
+    QVERIFY(o.pauseEvent);
+    QCOMPARE(o.volume, 40);
+    QVERIFY(o.warnings.isEmpty());
+
+    QVERIFY(parseWith({u"--wallpaper-pause-event"_s, u"true"_s}).pauseEvent);
+    QVERIFY(parseWith({u"--wallpaper-pause-event"_s, u"TRUE"_s}).pauseEvent);
+    QVERIFY(parseWith({u"--wallpaper-pause-event"_s, u"1"_s}).pauseEvent);
+}
+
+void TestPlayerWeb::options_pauseEventFalse()
+{
+    for (const QString &value : {u"false"_s, u"False"_s, u"0"_s}) {
+        const Options o = parseWith({u"--wallpaper-pause-event"_s, value});
+        QVERIFY2(!o.pauseEvent, qPrintable(value));
+        QVERIFY(o.warnings.isEmpty());
+    }
+}
+
+void TestPlayerWeb::options_pauseEventBadValueIsFalse()
+{
+    const Options o = parseWith({u"--wallpaper-pause-event"_s, u"yes"_s});
+    QVERIFY(o.error.isEmpty());
+    QVERIFY(!o.pauseEvent);
+    QCOMPARE(o.warnings.size(), 1);
+    QVERIFY2(o.warnings.first().contains(u"--wallpaper-pause-event \"yes\""_s), qPrintable(o.warnings.first()));
+}
+
+void TestPlayerWeb::options_propertyPath()
+{
+    QVERIFY(parseWith({}).propertyPath.isEmpty());
+    const Options o = parseWith({u"--wallpaper-property"_s, u"/tmp/props/LivelyProperties.json"_s,
+                                 u"--wallpaper-unknown"_s, u"x"_s});
+    QVERIFY(o.error.isEmpty());
+    QCOMPARE(o.propertyPath, u"/tmp/props/LivelyProperties.json"_s);
+    QVERIFY(o.warnings.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestPlayerWeb)

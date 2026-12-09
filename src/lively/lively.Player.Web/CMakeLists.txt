@@ -32,6 +32,7 @@ endfunction()
 # The Qt Core-only code shared by the player and the unit tests.
 qt_add_library(lively-player-web-core STATIC
     LivelyProperties.h LivelyProperties.cpp
+    Options.h Options.cpp
     PageScript.h PageScript.cpp
     Protocol.h Protocol.cpp
 )
@@ -42,7 +43,6 @@ lively_web_target_options(lively-player-web-core)
 qt_add_executable(lively-player-web
     main.cpp
     ConsoleLimiter.h ConsoleLimiter.cpp
-    Options.h Options.cpp
     PlayerLog.h PlayerLog.cpp
     PosixInput.h PosixInput.cpp
     Screenshot.h Screenshot.cpp
