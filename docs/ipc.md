@@ -11,16 +11,16 @@ Lively Linux runs as three kinds of processes:
  CoreClient ── D-Bus calls ─────┼───► CoreDBusServer ── WallpaperService ──► lively-player-mpv (DP-1)
             ◄─ D-Bus signals ───┼──── (WallpaperChanged, DisplaysChanged,   ├─► lively-player-web (DP-3)
                                 │      Error, PausedChanged,                │   JSON lines on stdin/stdout
- second `lively` ── Activate ───┘      WallpaperUpdated)                    └── one process per display
-                    or Open
+ second `lively` ── Activate ───┘      WallpaperUpdated,                    └── one process per display
+                    or Open            WallpaperPropertiesChanged)
 ```
 
 - **lively** is a pure client. On start it takes the UI bus name (single instance), makes sure
   `lively-daemon` owns the daemon bus name (D-Bus activation, else it starts the daemon itself,
   see [Start-up](#start-up)), then talks to it over the session bus.
 - **lively-daemon** hosts `lively.Core`: displays, settings, the wallpaper layout, the import of
-  videos, web pages and website addresses, and the player processes. It keeps running when the UI
-  is closed.
+  videos, web pages and website addresses, the users' `LivelyProperties.json` values and the
+  player processes. It keeps running when the UI is closed.
 - **Players** render one wallpaper on one display:
 
   | Session | `video`, `gif` | `web`, `webaudio`, `url` | Other wallpaper types |
@@ -66,16 +66,16 @@ handlers in `lively.Core` and `lively`). The constants live in `lively.Common/Co
 | `ImportVideo` | `s` (path) → `s` (folder) | Copies the video at the absolute `path` into a new folder under `library/wallpapers` (with `thumbnail.jpg` and a `LivelyInfo.json` of type `video`) and returns that folder. The folder name is the file name in lower case `a-z0-9-` (at most 60 characters), with `-2`, `-3`, … when taken. Needs `ffmpeg` and `ffprobe` on the daemon's PATH. No signal is sent; the caller adds the folder to its library. |
 | `ImportWeb` | `s` (path) → `s` (folder) | Copies a web page into a new folder under `library/wallpapers` and returns that folder. An `.html`/`.htm` file is copied alone. A folder is copied with its subfolders; its page is `index.html`, else `index.htm`, else its only top-level HTML file (none or several is an error). The title is the page's `<title>` (first 64 KiB, at most 100 characters), else the file or folder name. A folder that already has a `LivelyInfo.json` of type `web` or `webaudio` keeps it (other types are refused). A folder that is or contains the library is refused. Symbolic links to directories, and links that leave the folder, are skipped. `LivelyInfo.json` is written last, without a thumbnail. |
 | `AddUrl` | `s` (url) → `s` (folder) | Adds an absolute `http`/`https` address with a host as a new `url` wallpaper (`FileName` is the normalized address, the title is host and path) and returns its folder. No network access. Addresses with a user name or password are refused; error messages and logs never contain them. The same address twice gives two folders. |
-| `GetWallpaperProperties` | `s` (display) → `s` (properties) | The `LivelyProperties.json` text of the wallpaper on `display` with the user's values for that display (a per display copy, created from the wallpaper's file on first use). |
-| `SetWallpaperProperty` | `sss` (display, name, value) → | Sets property `name` from `value`, a JSON literal (`75`, `true`, `"#FF8800"`, `"file.jpg"`; `null` presses a button), saves it in the display's copy (not for buttons) and sends it to that display's player only. A slider value outside its range is clamped. |
-| `ResetWallpaperProperties` | `s` (display) → | Replaces the display's copy with the wallpaper's own values and sends the player the `lp_button` `lively_default_settings_reload` (`IsDefault`). |
+| `GetWallpaperProperties` | `s` (display) → `s` (properties) | The `LivelyProperties.json` text of the wallpaper running on `display`, with the user's values for that display ([the display's copy](#the-users-copy)). |
+| `SetWallpaperProperty` | `sss` (display, name, value) → | Sets property `name` from `value`, a JSON literal ([value types](#value-types); `null` presses a button), saves it in the display's copy (not for buttons) and sends the `lp_*` message to that display's player only. |
+| `ResetWallpaperProperties` | `s` (display) → | Replaces the display's copy with the wallpaper's own file and sends the player `lp_button` `lively_default_settings_reload` with `IsDefault:true`, so the page gets every default again. |
 | `Quit` | → | Closes the wallpapers (the layout is kept) and exits the daemon. |
 | signal `WallpaperChanged` | `ss` (display, folder) | A wallpaper started, or closed when `folder` is `""`. Sent for every change, also for those made by other clients, restores and crashed players. |
 | signal `DisplaysChanged` | | The display list changed; call `GetDisplays`. |
 | signal `Error` | `ss` (display, message) | A player failed to load or exited unexpectedly. |
 | signal `PausedChanged` | `b` (paused) | The paused state changed (sent only on a change). |
 | signal `WallpaperUpdated` | `s` (folder) | The `LivelyInfo.json` of a wallpaper folder changed; reload that folder. Sent when a web wallpaper got its thumbnail ([Thumbnails](#thumbnails-of-web-wallpapers)). |
-| signal `WallpaperPropertiesChanged` | `s` (display) | The properties of the wallpaper on `display` were set or reset (by any client); call `GetWallpaperProperties`. |
+| signal `WallpaperPropertiesChanged` | `s` (display) | A property of the wallpaper on `display` was set, a button pressed, or the properties were reset (by any client); call `GetWallpaperProperties`. |
 
 Rules:
 
@@ -104,7 +104,7 @@ Rules:
 | `io.github.lively_linux.Error.InvalidSettings` | `SetSettings` got malformed JSON or not a JSON object. |
 | `io.github.lively_linux.Error.ImportFailed` | `ImportVideo` got a relative or missing path, the file has no video stream, or ffmpeg/ffprobe is missing or failed; `ImportWeb` found no usable page or a refused folder; `AddUrl` got no absolute http(s) address. Nothing is left in the library. |
 | `io.github.lively_linux.Error.NoProperties` | No wallpaper runs on the display, or it has no (valid) `LivelyProperties.json`. |
-| `io.github.lively_linux.Error.InvalidProperty` | `SetWallpaperProperty` got an unknown or read-only property (label), a value that is not a JSON literal, or one the property does not accept. |
+| `io.github.lively_linux.Error.InvalidProperty` | `SetWallpaperProperty` got an unknown or read-only property (label, unknown type), a value that is empty or not one JSON literal, or one the property does not accept. |
 | `io.github.lively_linux.Error.Failed` | Anything else, for example a call that arrives while the daemon shuts down. |
 
 ### Settings JSON
@@ -237,8 +237,8 @@ to the daemon, else `dotnet <player>.dll`:
 | `--dummy-log <path>` (`lively-player-dummy`) | `~/.local/state/lively-wallpaper/logs/player-dummy-DP-1.log` |
 | `--web-log <path>` (`lively-player-web`) | `~/.local/state/lively-wallpaper/logs/player-web-DP-1.log` |
 | `--web-profile <dir>` (`lively-player-web`) | `~/.cache/lively-wallpaper/WebEngine/DP-1` (one per display) |
-| `--wallpaper-property <path>` (`lively-player-web`) | the display's copy of the wallpaper's `LivelyProperties.json` |
-| `--wallpaper-pause-event [true\|false]` (`lively-player-web`) | `true` (no value is true; also `1`/`0`) |
+| `--wallpaper-property <path>` (`lively-player-web`, when the wallpaper has a `LivelyProperties.json`) | the display's copy ([below](#the-users-copy)) |
+| `--wallpaper-pause-event [true\|false]` (`lively-player-web`, from the wallpaper's `Arguments`) | `true` (no value is true; also `1`/`0`) |
 
 For `url` wallpapers `--wallpaper-url` is the address; for other types an absolute path.
 
@@ -247,13 +247,8 @@ each `--name` becomes `--wallpaper-name` (`"--audio --pause-event true"` gives
 `--wallpaper-audio --wallpaper-pause-event true`), a word without `--` is kept only as the value
 right after a kept option, and the names the core sets itself (`url`, `type`, `display`,
 `geometry`, `volume`, `backend`, `output`, `desktop`, `property`) are dropped with their value.
-They come first, so the core's own options (later on the command line) win.
-
-`--wallpaper-property` names a copy per wallpaper and display,
-`~/.local/share/lively-wallpaper/library/saveData/wpdata/<wallpaper folder>/<display>/LivelyProperties.json`,
-made from the wallpaper's file when missing. On each start it is merged with the wallpaper's
-file: controls added or removed by the wallpaper follow it, the saved values still valid are
-kept, and an unreadable copy is replaced. The wallpaper's own file is never written.
+They come first, so the core's own options (later on the command line) win. What the known ones
+do: [Wallpaper options](#wallpaper-options).
 
 Players must ignore `--wallpaper-*` arguments they do not know. For tests the dummy player also
 takes `--dummy-load-delay <ms>`, `--dummy-hang` and `--dummy-fail`.
@@ -278,24 +273,26 @@ takes `--dummy-load-delay <ms>`, `--dummy-hang` and `--dummy-fail`.
 | 7 | `cmd_suspend` | core → player | |
 | 8 | `cmd_resume` | core → player | |
 | 9 | `cmd_volume` | core → player | `Volume` (0-100) |
-| 10 | `lsp_perfcntr` | core → player | (Phase 4b) |
-| 11 | `lsp_nowplaying` | core → player | (Phase 4b) |
-| 12 | `lp_slider` | core → player | `Name`, `Value`, `Step` |
-| 13 | `lp_textbox` | core → player | `Name`, `Value` |
-| 14 | `lp_dropdown` | core → player | `Name`, `Value` (int) |
-| 15 | `lp_fdropdown` | core → player | `Name`, `Value` (string) |
-| 16 | `lp_button` | core → player | `Name`, `IsDefault` |
-| 17 | `lp_cpicker` | core → player | `Name`, `Value` |
+| 10 | `lsp_perfcntr` | core → player | (Phase 4b, not done) |
+| 11 | `lsp_nowplaying` | core → player | (Phase 4b, MPRIS PR) |
+| 12 | `lp_slider` | core → player | `Name`, `Value` (number), `Step` |
+| 13 | `lp_textbox` | core → player | `Name`, `Value` (string) |
+| 14 | `lp_dropdown` | core → player | `Name`, `Value` (int, item index) |
+| 15 | `lp_fdropdown` | core → player | `Name`, `Value` (string): `folder/file`, built by the core from the control's `folder` and the chosen file; empty or missing means none |
+| 16 | `lp_button` | core → player | `Name`, `IsDefault`: `false` for a press; `true` (with `Name` `lively_default_settings_reload`) means restore default |
+| 17 | `lp_cpicker` | core → player | `Name`, `Value` (string, `#RRGGBB`) |
 | 18 | `lp_chekbox` | core → player | `Name`, `Value` (bool) |
-| 19 | `lp_dropdown_scaler` | core → player | `Name`, `Value` (int) |
+| 19 | `lp_dropdown_scaler` | core → player | `Name`, `Value` (int, item index) |
 
 The core sends `cmd_close` (close), `cmd_suspend` and `cmd_resume` (`SetPaused`, and
-`cmd_suspend` after a load while paused), `cmd_volume` (a changed `WallpaperVolume`) and
-`cmd_screenshot` (the thumbnail of a web wallpaper). `cmd_reload` and a mute (`cmd_volume` 0,
+`cmd_suspend` after a load while paused), `cmd_volume` (a changed `WallpaperVolume`),
+`cmd_screenshot` (the thumbnail of a web wallpaper) and the `lp_*` commands
+(`SetWallpaperProperty`, `ResetWallpaperProperties`). `cmd_reload` and a mute (`cmd_volume` 0,
 remembering the previous volume) exist in `IWallpaperPlayer` but nothing in the core calls them yet.
 `lively-player-mpv` handles `cmd_close`, `cmd_suspend`, `cmd_resume`, `cmd_volume` and
 `cmd_reload` and logs the others; `lively-player-web` handles those, `cmd_screenshot` and the
-`lp_*` commands (each becomes a `livelyPropertyListener(name, value)` call in the page);
+`lp_*` commands (each becomes a `livelyPropertyListener(name, value)` call in the page, see
+[LivelyProperties and the JavaScript API](#livelyproperties-and-the-javascript-api));
 `lively-player-dummy` logs every command and exits on `cmd_close`. Players echo each command as
 `msg_console` `received <name>`.
 
@@ -364,6 +361,130 @@ $ lively-player-dummy --wallpaper-url /w/video.mp4 --wallpaper-type video \
 
 `<` is stdin (core → player), `>` is stdout (player → core). `lively-player-mpv` answers the same
 way (`started …`, `received cmd_suspend`, …).
+
+## LivelyProperties and the JavaScript API
+
+A Lively web wallpaper can ship a `LivelyProperties.json` next to its page: named controls
+(slider, dropdown, color, …) whose values the page receives through upstream's JavaScript entry
+points. This works for local `web` and `webaudio` wallpapers in `lively-player-web`; `url`
+wallpapers have no properties.
+
+### The user's copy
+
+The wallpaper's own file is never written. The core keeps one copy per wallpaper and display:
+
+```
+~/.local/share/lively-wallpaper/library/saveData/wpdata/<wallpaper folder name>/<display>/LivelyProperties.json
+```
+
+- It is created from the wallpaper's file when missing.
+- Otherwise it is merged with the wallpaper's file when a web wallpaper starts and on every
+  properties call: controls added or removed by the wallpaper follow it, a saved value is kept when
+  the control still exists with the same type and still accepts the value, and an unreadable copy
+  is replaced. A copy that differs only in layout is not rewritten.
+- Writes go to a temporary file that is renamed over the copy.
+- When the wallpaper's file is invalid the player gets no `--wallpaper-property` and the page
+  keeps its own defaults (a warning in `daemon.log`).
+
+### Value types
+
+`type` is matched without regard to case.
+
+| `type` | `SetWallpaperProperty` value | Message | The page gets |
+| --- | --- | --- | --- |
+| `slider` | a number, clamped to `min`..`max` | `lp_slider` | a number |
+| `dropdown` | an item index (integer) | `lp_dropdown` | an integer |
+| `scalerDropdown` | an item index (integer) | `lp_dropdown_scaler` | an integer |
+| `checkbox` | `true` or `false` | `lp_chekbox` | a bool |
+| `color` | `"#RRGGBB"` | `lp_cpicker` | a string |
+| `textbox` | a string (at most 4096 characters) | `lp_textbox` | a string |
+| `folderDropdown` | a file name directly in the control's `folder` (inside the wallpaper folder) that matches its `filter` | `lp_fdropdown` | `"folder/file"`, or `null` for none |
+| `button` | `null` (a press; nothing is saved) | `lp_button` | `true`, on a press only |
+| `label`, unknown types | refused (`InvalidProperty`) | — | nothing |
+
+### What the page receives
+
+All calls go to the page's main world on the main frame (iframes get nothing). Each is run as
+`(function(){if(typeof F==='function')F(args);})()` with JSON-encoded arguments, so a page without
+the function is not disturbed.
+
+- **Restore at load:** after every successful load of the page (also a reload; the first one
+  before the player reports `msg_wploaded`), the player reads the file named by `--wallpaper-property` and
+  calls `livelyPropertyListener(name, value)` once per control, in file order, with the types
+  above. Buttons, labels, unknown types and values of the wrong JSON type are skipped; a
+  `folderDropdown` whose file is missing gets `null`. The log gets
+  `properties: restored N from <path>`. An unreadable or invalid file is reported as
+  `properties: <reason>` (`msg_console` category 1) and the page keeps its defaults.
+- **Changes:** each `lp_*` command becomes one `livelyPropertyListener(name, value)`; a button
+  press is `livelyPropertyListener(name, true)`. An `lp_button` with `IsDefault:true` makes the
+  player read the file again (the core has just reset it) and repeat the restore. A command with a
+  missing `Name` or a value of the wrong type is answered with `invalid <message>: …`
+  (`msg_console` category 1).
+- **Pause event:** with `--wallpaper-pause-event` the page gets
+  `livelyWallpaperPlaybackChanged('{"IsPaused":true}')` on `cmd_suspend`, before it is frozen, and
+  `livelyWallpaperPlaybackChanged('{"IsPaused":false}')` after `cmd_resume`. The argument is a JSON
+  text, as upstream sends it. The log gets `playback event: paused` / `running`.
+- **No page:** before the first load has finished, while a load runs, and while an error page is
+  shown, calls are dropped (logged once per property as `page call dropped (no page): …`); the
+  next load restores everything from the file.
+- **Suspended:** a frozen page runs nothing, so calls are held: one per property (the last value
+  wins), at most 64 (the oldest goes first). After the resume they run in order, followed by the
+  `IsPaused:false` event. A new load discards them.
+
+### The flow over D-Bus
+
+```
+UI or busctl ── SetWallpaperProperty(display, name, value) ──► core: check the value,
+                                                                write the display's copy (not for buttons)
+                                                                ├─► lp_* to that display's player ──► livelyPropertyListener(name, value)
+                                                                └─► signal WallpaperPropertiesChanged(display)
+```
+
+`ResetWallpaperProperties` copies the wallpaper's file over the copy, sends `lp_button`
+`lively_default_settings_reload` with `IsDefault:true` (the player restores every value) and sends
+the signal. The properties calls are serialized by a lock of their own, and every successful
+`SetWallpaperProperty` and `ResetWallpaperProperties` sends the signal. Every call needs a
+wallpaper running on the display (`NoProperties` otherwise).
+
+The UI's Library page opens a **Customise** pane beside the library: **Customise Wallpaper** in the
+context menu of a tile that runs on the selected display (the primary one when none is selected),
+or **Customise…** in the top bar for the wallpaper running there. It shows one control per entry
+of the file. Sliders, text boxes and colors are written 300 ms after the last change, the other
+controls at once; **Restore default** calls `ResetWallpaperProperties`. The pane reloads its
+values on `WallpaperPropertiesChanged` for its display, and closes when that display's wallpaper
+is closed or replaced.
+
+### Wallpaper options
+
+The `Arguments` of `LivelyInfo.json` reach the player as described under [Launch](#launch):
+
+| `Arguments` | The player gets | Effect |
+| --- | --- | --- |
+| `--pause-event true` | `--wallpaper-pause-event true` | `livelyWallpaperPlaybackChanged` (above). |
+| `--audio` | `--wallpaper-audio` | Accepted and ignored until the audio part of Phase 4b. |
+| `--system-nowplaying` | `--wallpaper-system-nowplaying` | Accepted and ignored until the MPRIS part of Phase 4b. |
+
+`livelySystemInformation` (`lsp_perfcntr`) is not planned.
+
+### By hand
+
+With a wallpaper that has a `LivelyProperties.json` running on `DP-1`:
+
+```bash
+D="io.github.lively_linux.Daemon /io/github/lively_linux/Core io.github.lively_linux.Core1"
+busctl --user call $D GetWallpaperProperties s DP-1               # the copy as one JSON string
+busctl --user call $D SetWallpaperProperty sss DP-1 speed 75
+busctl --user call $D SetWallpaperProperty sss DP-1 tint '"#FF8800"'     # strings are JSON, so quoted
+busctl --user call $D SetWallpaperProperty sss DP-1 image '"stars.jpg"'  # folderDropdown: the file name
+busctl --user call $D SetWallpaperProperty sss DP-1 shuffle null         # press a button
+busctl --user call $D ResetWallpaperProperties s DP-1
+busctl --user monitor io.github.lively_linux.Daemon                      # shows WallpaperPropertiesChanged
+cat ~/.local/share/lively-wallpaper/library/saveData/wpdata/<wallpaper folder>/DP-1/LivelyProperties.json
+grep -E 'properties:|page call|playback event' ~/.local/state/lively-wallpaper/logs/player-web-DP-1.log
+```
+
+A page with `function livelyPropertyListener(name, value) { console.log(name, value); }` shows
+each call as a `console info: …` line in the same log.
 
 ## lively-player-mpv
 
@@ -539,6 +660,9 @@ shader pipeline cache to `~/.cache/lively-wallpaper/lively-player-web`
   captured. The picture is what the window shows (the
   still frame while suspended), written to a temporary file and renamed. One request is pending at
   a time: a newer one replaces it, and the replaced one is answered with `Success:false`.
+- The `lp_*` commands become `livelyPropertyListener` calls in the page, and with
+  `--wallpaper-pause-event` a suspend and resume call `livelyWallpaperPlaybackChanged`
+  ([LivelyProperties and the JavaScript API](#livelyproperties-and-the-javascript-api)).
 - Every command is echoed as `msg_console` `received <name>`; a malformed line is answered with
   `invalid message: …` (category 1).
 
@@ -559,8 +683,17 @@ drivers print cannot corrupt the protocol.
 
 **Log** (`--web-log`, appended, timestamped): the arguments, the chosen output with size, position
 and device pixel ratio, the profile, load events, the WebGL line, received commands, suspend and
-resume, screenshots, refusals, page console messages, Qt warnings (`qt: …`) and the exit reason and
-code.
+resume, the `properties:` lines (`properties: restored N from <path>` or the reason a file could
+not be used), held and dropped page calls, playback events, screenshots, refusals, page console
+messages, Qt warnings (`qt: …`) and the exit reason and code.
+
+**Tests:** the parts that need only Qt Core (properties, page calls, options, protocol) are the
+static library `lively-player-web-core`, tested by `lively-player-web-tests` (Qt Test, registered
+with CTest; the CMake option `LIVELY_WEB_TESTS`, on by default, builds it). After `dotnet build`
+run `ctest --test-dir lively.Player.Web/obj/Debug/cmake --output-on-failure` from `src/lively`
+(`build` for the build alone, below); CI's Fedora job runs it too. `dotnet test` drives the real
+player for loading, pause and resume, screenshots, exit codes, the properties restore, `lp_*`
+calls, the pause event and held calls (`WebPlayerProcessTests`).
 
 **Limitations:**
 
@@ -572,7 +705,8 @@ code.
   is clicked in the wallpaper (mouse input works); the profile keeps the choice.
 - No keyboard input, so pages that need a login cannot be signed into.
 - Desktop icons and widgets are covered on KDE, as with `lively-player-mpv`.
-- No `LivelyProperties.json` controls, JavaScript API bridge or audio data yet (Phase 4b).
+- No audio data (`--wallpaper-audio`) or now-playing (`--wallpaper-system-nowplaying`) yet: the
+  next Phase 4b parts. `livelySystemInformation` is not planned.
 - `mediump` precision: on Mesa/AMD, QtWebEngine's ANGLE uses the OpenGL ES backend and the driver
   runs `mediump` at 16-bit precision (`getShaderPrecisionFormat` reports 10 bits). Pages that rely
   on desktop Chrome treating `mediump` as `highp` can render wrongly; `highp` in the page's shader
@@ -591,6 +725,7 @@ $P --wallpaper-url ~/pages/aurora.html --wallpaper-type web --wallpaper-output D
 {"Type":8}                                                          # resume
 {"Type":9,"Volume":50}                                              # unmute (0 mutes)
 {"Type":6,"Format":0,"FilePath":"/tmp/shot.jpg","Delay":500,"Width":480}
+{"Type":12,"Name":"speed","Value":75,"Step":1}                      # livelyPropertyListener("speed", 75)
 {"Type":5}                                                          # exit 0; Ctrl+D and kill -TERM also exit 0
 ```
 

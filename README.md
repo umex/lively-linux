@@ -24,7 +24,8 @@ Video and web wallpapers play on **KDE Plasma (Wayland)** <br>
 through `lively-player-mpv` and `lively-player-web`. <br>
 Importing videos, HTML pages and website addresses, <br>
 pause / resume and restoring the wallpapers at login work. <br>
-Customizing Lively web wallpapers and audio data do not exist yet.
+Lively web wallpapers with a `LivelyProperties.json` can be customised. <br>
+Audio data for visualizers and now-playing information do not exist yet.
 
 See the **[Revival Plan]** for the roadmap.
 
@@ -78,6 +79,7 @@ Interfaces, error names, `busctl` examples, start-up and the player protocol are
 | What | Where |
 | --- | --- |
 | Wallpapers | `~/.local/share/lively-wallpaper/library/wallpapers` |
+| Customised `LivelyProperties.json` values, one copy per wallpaper and display | `~/.local/share/lively-wallpaper/library/saveData/wpdata/<wallpaper>/<display>` |
 | Settings | `~/.config/lively-wallpaper/Settings.json` |
 | Wallpaper layout (which wallpaper on which display) | `~/.config/lively-wallpaper/WallpaperLayout.json` |
 | Logs (`ui.log`, `daemon.log`, `player-mpv-<display>.log`, `player-web-<display>.log`, `player-dummy-<display>.log`) | `~/.local/state/lively-wallpaper/logs` |
@@ -154,6 +156,8 @@ Interfaces, error names, `busctl` examples, start-up and the player protocol are
     Web wallpapers get a thumbnail from the page a few seconds after they first run. <br>
     Right-click a wallpaper and choose **Set Wallpaper**; **Pause** pauses every wallpaper <br>
     (not remembered across daemon restarts). <br>
+    A running web wallpaper with a `LivelyProperties.json` has **Customise Wallpaper** <br>
+    in its menu (and **Customise…** in the top bar) for its settings on that display. <br>
     Wallpapers start muted (`WallpaperVolume` 0): **Unmute** or the volume slider turns the sound on <br>
     (video wallpapers play at the slider's level; web wallpapers are either muted or at full volume).
 
