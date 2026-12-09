@@ -33,6 +33,9 @@ namespace lively.Core
         /// <summary>Parent of the per-display QtWebEngine profiles of lively-player-web.</summary>
         public string WebProfileDirectory { get; set; } = Constants.CommonPaths.WebEngineDir;
 
+        /// <summary>Parent of the per wallpaper and display copies of LivelyProperties.json.</summary>
+        public string WallpaperDataDirectory { get; set; } = Constants.CommonPaths.WallpaperDataDir;
+
         /// <summary>Where player executables are looked up. The daemon's own directory, where its build copies them.</summary>
         public string PlayerDirectory { get; set; } = AppContext.BaseDirectory;
     }

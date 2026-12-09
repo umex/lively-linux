@@ -308,6 +308,78 @@ public class ProcessWallpaperPlayerTests
     }
 
     [Fact]
+    public void Factory_WebWithProperties_PassesTheCopy()
+    {
+        using var tmp = new TempDirectory();
+        var players = tmp.CreateDirectory("players");
+        File.WriteAllText(Path.Combine(players, WallpaperPlayerFactory.WebPlayerName + ".dll"), "");
+        var options = new CoreOptions
+        {
+            PlayerLogDirectory = tmp.Combine("logs"),
+            WebProfileDirectory = tmp.Combine("WebEngine"),
+            WallpaperDataDirectory = tmp.Combine("wpdata"),
+            PlayerDirectory = players,
+        };
+        var factory = new WallpaperPlayerFactory(options, WaylandBackend());
+        var model = Core.Library.LibraryScanner.ScanFolder(WallpaperFixture.CreateLivelyProperties(tmp, "props", "Props"))!;
+
+        using var player = Assert.IsType<ProcessWallpaperPlayer>(factory.Create(model, DummyPlayer.Display("DP-2"), new PlaybackState(0, false)));
+
+        var args = player.Launch.Arguments.ToList();
+        var copy = args[args.IndexOf("--wallpaper-property") + 1];
+        Assert.Equal(Path.Combine(options.WallpaperDataDirectory, "props", "DP-2", "LivelyProperties.json"), copy);
+        Assert.True(File.Exists(copy));
+        Assert.Equal(File.ReadAllText(model.LivelyPropertyPath), File.ReadAllText(copy));
+        Assert.True(args.IndexOf("--wallpaper-property") > args.IndexOf("--web-profile"));
+    }
+
+    [Fact]
+    public void Factory_WebWithInvalidProperties_StartsWithoutThem()
+    {
+        using var tmp = new TempDirectory();
+        var players = tmp.CreateDirectory("players");
+        File.WriteAllText(Path.Combine(players, WallpaperPlayerFactory.WebPlayerName + ".dll"), "");
+        var options = new CoreOptions
+        {
+            PlayerLogDirectory = tmp.Combine("logs"),
+            WebProfileDirectory = tmp.Combine("WebEngine"),
+            WallpaperDataDirectory = tmp.Combine("wpdata"),
+            PlayerDirectory = players,
+        };
+        var model = Core.Library.LibraryScanner.ScanFolder(WallpaperFixture.CreateLivelyProperties(tmp, "props", "Props"))!;
+        File.WriteAllText(model.LivelyPropertyPath, "{ broken");
+
+        using var player = Assert.IsType<ProcessWallpaperPlayer>(
+            new WallpaperPlayerFactory(options, WaylandBackend()).Create(model, DummyPlayer.Display("DP-2"), new PlaybackState(0, false)));
+
+        Assert.DoesNotContain("--wallpaper-property", player.Launch.Arguments);
+    }
+
+    [Fact]
+    public void Factory_PassesArgumentsBeforeCoreArguments()
+    {
+        using var tmp = new TempDirectory();
+        var options = new CoreOptions { PlayerLogDirectory = tmp.Combine("logs"), WallpaperDataDirectory = tmp.Combine("wpdata") };
+        var factory = new WallpaperPlayerFactory(options, WaylandBackend());
+        var folder = WallpaperFixture.Create(tmp, "picture", "Picture", WallpaperType.picture);
+        var info = Path.Combine(folder, "LivelyInfo.json");
+        var json = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(info));
+        json["Arguments"] = "--pause-event true --url evil";
+        File.WriteAllText(info, json.ToString());
+        var model = Core.Library.LibraryScanner.ScanFolder(folder)!;
+        Assert.Equal("--pause-event true --url evil", model.LivelyInfo.Arguments);
+
+        using var player = Assert.IsType<ProcessWallpaperPlayer>(factory.Create(model, DummyPlayer.Display("DP-2"), new PlaybackState(0, false)));
+
+        // Skips the executable (or "dotnet"'s .dll path).
+        var args = player.Launch.Arguments.SkipWhile(a => !a.StartsWith("--", StringComparison.Ordinal)).ToList();
+        Assert.Equal(["--wallpaper-pause-event", "true", "--wallpaper-url"], args.Take(3));
+        Assert.Single(args, a => a == "--wallpaper-url");
+        Assert.Equal(model.FilePath, args[args.IndexOf("--wallpaper-url") + 1]);
+        Assert.DoesNotContain("evil", args);
+    }
+
+    [Fact]
     public void Factory_MissingWebPlayer_SaysHowToBuildIt()
     {
         using var tmp = new TempDirectory();

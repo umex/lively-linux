@@ -1,5 +1,6 @@
 using lively.Core.Desktop;
 using lively.Models;
+using lively.Models.LivelyControls;
 
 namespace lively.Core.Wallpapers
 {
@@ -17,6 +18,8 @@ namespace lively.Core.Wallpapers
         public const string WebPlayerMissingMessage =
             "The web player (lively-player-web) is not built or installed. Building it needs cmake, a C++ compiler and the Qt 6 WebEngine "
             + "and LayerShellQt development packages (Fedora: gcc-c++ cmake qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwebengine-devel layer-shell-qt-devel).";
+
+        private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
 
         private readonly CoreOptions options;
         private readonly IDesktopBackend backend;
@@ -37,18 +40,21 @@ namespace lively.Core.Wallpapers
                 throw new WallpaperPlayerException($"Wallpaper file of \"{model.Title}\" is missing ({model.LivelyInfo.FileName}).");
             }
 
-            var args = new List<string>
+            // The wallpaper's own LivelyInfo.json arguments first: a player keeps the last value of an option, so
+            // the core's options below win.
+            var args = new List<string>(LivelyArguments.ToPlayerArguments(model.LivelyInfo.Arguments));
+            args.AddRange(new[]
             {
                 "--wallpaper-url", url,
                 "--wallpaper-type", model.LivelyInfo.Type.ToString(),
                 "--wallpaper-display", display.Id,
                 "--wallpaper-geometry", $"{display.Width}x{display.Height}",
                 "--wallpaper-volume", volume.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            };
+            });
             args.AddRange(backend.GetPlayerArguments(display));
 
             var player = backend.PlayerFor(model.LivelyInfo.Type) ?? DummyPlayerName;
-            var displayName = SafeFileName(display.Id);
+            var displayName = PathNames.SafeFileName(display.Id);
             if (LogName(player) is { } logName)
             {
                 args.Add($"--{logName}-log");
@@ -59,6 +65,11 @@ namespace lively.Core.Wallpapers
                 // One profile per display: concurrent Chromium instances must not share a storage path.
                 args.Add("--web-profile");
                 args.Add(Path.Combine(options.WebProfileDirectory, displayName));
+                if (PropertyCopy(model, display) is { } copy)
+                {
+                    args.Add("--wallpaper-property");
+                    args.Add(copy);
+                }
             }
 
             PlayerLaunchInfo launch;
@@ -82,10 +93,18 @@ namespace lively.Core.Wallpapers
             _ => null,
         };
 
-        private static string SafeFileName(string name)
+        /// <summary>The display's copy of the wallpaper's LivelyProperties.json, or null (none, or it failed: the page then keeps its defaults).</summary>
+        private string? PropertyCopy(LibraryModel model, DisplayMonitor display)
         {
-            var invalid = Path.GetInvalidFileNameChars();
-            return new string(name.Select(c => invalid.Contains(c) || c == '/' ? '_' : c).ToArray());
+            try
+            {
+                return new LivelyPropertiesStore(options.WallpaperDataDirectory).EnsureCopy(model, display.Id);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or LivelyPropertyException)
+            {
+                Logger.Warn(e, "LivelyProperties.json of \"{0}\" not used: {1}", model.Title, e.Message);
+                return null;
+            }
         }
     }
 }

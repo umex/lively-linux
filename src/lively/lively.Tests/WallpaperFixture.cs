@@ -71,6 +71,63 @@ public static class WallpaperFixture
         return dir;
     }
 
+    /// <summary>
+    /// Writes a web wallpaper with <see cref="LivelyPropertiesSample"/> (LivelyInfo.json with
+    /// <paramref name="arguments"/>, LivelyProperties.json, images/one.jpg, images/two.png, images/skip.txt,
+    /// index.html) and returns its path. The page logs <c>prop &lt;name&gt;=&lt;JSON value&gt;</c> for each
+    /// livelyPropertyListener call, <c>playback &lt;data&gt;</c> for each livelyWallpaperPlaybackChanged call and
+    /// <see cref="WebPageReadyMessage"/> once after its first frame.
+    /// </summary>
+    public static string CreateLivelyProperties(TempDirectory root, string folderName, string title, string? arguments = null,
+        WallpaperType type = WallpaperType.web)
+    {
+        var dir = root.CreateDirectory(folderName);
+        File.WriteAllText(Path.Combine(dir, "index.html"), PropertiesPage);
+        File.WriteAllText(Path.Combine(dir, "LivelyProperties.json"), LivelyPropertiesSample);
+        var images = Path.Combine(dir, "images");
+        Directory.CreateDirectory(images);
+        File.WriteAllText(Path.Combine(images, "one.jpg"), "1");
+        File.WriteAllText(Path.Combine(images, "two.png"), "2");
+        File.WriteAllText(Path.Combine(images, "skip.txt"), "3");
+        JsonStorage<LivelyInfoModel>.StoreData(Path.Combine(dir, "LivelyInfo.json"), new LivelyInfoModel
+        {
+            Title = title,
+            Desc = "web page " + title,
+            Type = type,
+            FileName = "index.html",
+            Thumbnail = null,
+            Arguments = arguments,
+        });
+        return dir;
+    }
+
+    // Few console lines per load: the player forwards at most 20 at once, then 5 per second.
+    private const string PropertiesPage = """
+        <!doctype html>
+        <html>
+        <head>
+        <meta charset="utf-8">
+        <title>lively properties test page</title>
+        <style>html, body { margin: 0; height: 100%; background: #000; }</style>
+        </head>
+        <body>
+        <script>
+        function livelyPropertyListener(n, v) { console.log('prop ' + n + '=' + JSON.stringify(v)); }
+        function livelyWallpaperPlaybackChanged(d) { console.log('playback ' + d); }
+        let logged = false;
+        function frame() {
+          if (!logged) {
+            logged = true;
+            console.log('fixture page drawing');
+          }
+          requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+        </script>
+        </body>
+        </html>
+        """;
+
     private const string WebPage = """
         <!doctype html>
         <html>
