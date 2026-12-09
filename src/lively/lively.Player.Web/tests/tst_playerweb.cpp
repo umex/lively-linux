@@ -1,0 +1,323 @@
+// Unit tests of lively-player-web's Qt Core-only helpers (PageScript, LivelyProperties, Protocol).
+
+#include "LivelyProperties.h"
+#include "PageScript.h"
+#include "Protocol.h"
+
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QTemporaryDir>
+#include <QTest>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+Command command(const QByteArray &line)
+{
+    const ParseResult result = parseCommand(line);
+    if (!result.command)
+        qFatal("bad test command %s: %s", line.constData(), qPrintable(result.error));
+    return *result.command;
+}
+
+const char *dump(const QJsonValue &value)
+{
+    static QByteArray text;
+    text = QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
+    return text.constData();
+}
+
+}  // namespace
+
+class TestPlayerWeb : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void pageCall_escapesQuotesAndNewlines();
+    void pageCall_stringVsNumberVsNull();
+    void pageCall_rejectsBadName();
+
+    void topLevelKeys_keepsFileOrder_ignoresNestedAndEscapedKeys();
+
+    void restoreCalls_typesAndOrder();
+    void restoreCalls_skipsButtonLabelUnknown();
+    void restoreCalls_folderDropdownMissingFileIsNull();
+    void restoreCalls_wrongValueTypeIsSkipped();
+    void restoreCalls_invalidJsonReportsError();
+    void restoreCalls_nonObjectRootReportsError();
+
+    void callForCommand_eachLpType();
+    void callForCommand_buttonIsDefaultIsRestoreAll();
+    void callForCommand_buttonPressIsTrue();
+    void callForCommand_missingNameIsError();
+    void callForCommand_wrongValueTypeIsError();
+    void callForCommand_emptyFolderDropdownIsNull();
+    void callForCommand_otherTypeIsError();
+
+private:
+    void expectCall(const CommandCall &call, const QString &name, const QJsonValue &value);
+    void expectError(const CommandCall &call, const QString &part);
+};
+
+void TestPlayerWeb::expectCall(const CommandCall &call, const QString &name, const QJsonValue &value)
+{
+    const auto *property = std::get_if<PropertyCall>(&call);
+    if (!property) {
+        const auto *error = std::get_if<QString>(&call);
+        QFAIL(qPrintable(u"expected a PropertyCall, got "_s + (error ? *error : u"RestoreAll"_s)));
+    }
+    QCOMPARE(property->name, name);
+    QCOMPARE(property->value.type(), value.type());
+    QVERIFY2(property->value == value, dump(property->value));
+}
+
+void TestPlayerWeb::expectError(const CommandCall &call, const QString &part)
+{
+    const auto *error = std::get_if<QString>(&call);
+    QVERIFY2(error, "expected an error");
+    QVERIFY2(error->contains(part), qPrintable(*error));
+}
+
+void TestPlayerWeb::pageCall_escapesQuotesAndNewlines()
+{
+    const QString text = u"say \"hi\"\nthen </script>"_s;
+    const QString script = pageCall("livelyPropertyListener"_L1, {u"name"_s, text});
+    QVERIFY(script.contains(u"typeof livelyPropertyListener==='function'"_s));
+    QVERIFY(script.contains(uR"(livelyPropertyListener("name","say \"hi\"\nthen </script>"))"_s));
+    QVERIFY(!script.contains(u'\n'));
+
+    // The argument text is valid JSON that decodes back to the original string.
+    const qsizetype begin = script.indexOf(u"(\"name\","_s) + 1;
+    const qsizetype end = script.lastIndexOf(u");})()"_s);
+    const QByteArray arguments = '[' + script.mid(begin, end - begin).toUtf8() + ']';
+    const QJsonArray decoded = QJsonDocument::fromJson(arguments).array();
+    QCOMPARE(decoded.size(), 2);
+    QCOMPARE(decoded.at(1).toString(), text);
+}
+
+void TestPlayerWeb::pageCall_stringVsNumberVsNull()
+{
+    QCOMPARE(pageCall("livelyPropertyListener"_L1, {u"speed"_s, 75}),
+             u"(function(){if(typeof livelyPropertyListener==='function')livelyPropertyListener(\"speed\",75);})()"_s);
+    QCOMPARE(pageCall("f"_L1, {QJsonValue(QJsonValue::Null)}), u"(function(){if(typeof f==='function')f(null);})()"_s);
+    QCOMPARE(pageCall("f"_L1, {true, 1.5, QJsonObject{{u"a"_s, 1}}}),
+             u"(function(){if(typeof f==='function')f(true,1.5,{\"a\":1});})()"_s);
+    QCOMPARE(pageCall("_f$1"_L1, {}), u"(function(){if(typeof _f$1==='function')_f$1();})()"_s);
+}
+
+void TestPlayerWeb::pageCall_rejectsBadName()
+{
+    QVERIFY(pageCall(""_L1, {}).isEmpty());
+    QVERIFY(pageCall("1f"_L1, {}).isEmpty());
+    QVERIFY(pageCall("a.b"_L1, {}).isEmpty());
+    QVERIFY(pageCall("f()"_L1, {}).isEmpty());
+    QVERIFY(pageCall("alert(1);f"_L1, {}).isEmpty());
+    QVERIFY(pageCall("f g"_L1, {}).isEmpty());
+}
+
+void TestPlayerWeb::topLevelKeys_keepsFileOrder_ignoresNestedAndEscapedKeys()
+{
+    const QByteArray json = R"({
+  "zeta": {"type": "slider", "nested": {"inner": 1}, "list": [{"inList": 2}, "x"]},
+  "al\"pha": {"text": "has \"fake\": 1 inside", "value": "a { [ b"},
+  "mid" : 3
+})";
+    QCOMPARE(topLevelKeys(json), (QStringList{u"zeta"_s, u"al\"pha"_s, u"mid"_s}));
+
+    QCOMPARE(topLevelKeys("[1, 2]"), QStringList());
+    QCOMPARE(topLevelKeys("{}"), QStringList());
+    // Malformed input gives the keys read so far.
+    QCOMPARE(topLevelKeys(R"({"a": 1, "b": "unterminated)"), (QStringList{u"a"_s, u"b"_s}));
+    QCOMPARE(topLevelKeys(R"({"a": 1, "b)"), QStringList{u"a"_s});
+}
+
+void TestPlayerWeb::restoreCalls_typesAndOrder()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(QDir(dir.path()).mkdir(u"images"_s));
+    QFile image(dir.filePath(u"images/one.jpg"_s));
+    QVERIFY(image.open(QIODevice::WriteOnly));
+    image.close();
+
+    const QByteArray json = R"({
+  "title": {"type": "label", "value": "Settings"},
+  "speed": {"type": "slider", "value": 50, "min": 0, "max": 100, "step": 1},
+  "rain": {"type": "checkbox", "value": true},
+  "mode": {"type": "dropdown", "value": 1, "items": ["a", "b"]},
+  "tint": {"type": "color", "value": "#FF8800"},
+  "caption": {"type": "textbox", "value": "hello"},
+  "background": {"type": "folderDropdown", "value": "one.jpg", "folder": "images/", "filter": "*.jpg"},
+  "reset": {"type": "button", "value": "Reset"}
+})";
+    QString error = u"stale"_s;
+    const auto calls = restoreCalls(json, dir.path(), &error);
+    QVERIFY(error.isEmpty());
+    QCOMPARE(calls.size(), 6u);
+
+    const std::vector<std::pair<QString, QJsonValue>> expected = {
+        {u"speed"_s, 50.0},
+        {u"rain"_s, true},
+        {u"mode"_s, 1},
+        {u"tint"_s, u"#FF8800"_s},
+        {u"caption"_s, u"hello"_s},
+        {u"background"_s, u"images/one.jpg"_s},
+    };
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        QCOMPARE(calls[i].name, expected[i].first);
+        QCOMPARE(calls[i].value.type(), expected[i].second.type());
+        QVERIFY2(calls[i].value == expected[i].second, dump(calls[i].value));
+    }
+    QVERIFY(calls[2].value.isDouble());
+    QCOMPARE(calls[2].value.toInt(), 1);
+}
+
+void TestPlayerWeb::restoreCalls_skipsButtonLabelUnknown()
+{
+    const QByteArray json = R"({
+  "b": {"type": "button", "value": "Press"},
+  "l": {"type": "label", "value": "Text"},
+  "u": {"type": "spinner", "value": 3},
+  "n": {"value": 3},
+  "p": 42,
+  "s": {"type": "Scalerdropdown", "value": 2},
+  "c": {"type": "CHECKBOX", "value": false}
+})";
+    QString error;
+    const auto calls = restoreCalls(json, QDir::tempPath(), &error);
+    QVERIFY(error.isEmpty());
+    QCOMPARE(calls.size(), 2u);
+    QCOMPARE(calls[0].name, u"s"_s);
+    QVERIFY(calls[0].value == QJsonValue(2));
+    QCOMPARE(calls[1].name, u"c"_s);
+    QVERIFY(calls[1].value == QJsonValue(false));
+}
+
+void TestPlayerWeb::restoreCalls_folderDropdownMissingFileIsNull()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(QDir(dir.path()).mkdir(u"images"_s));  // a directory is not a file
+
+    const QByteArray json = R"({
+  "missing": {"type": "folderDropdown", "value": "gone.jpg", "folder": "images"},
+  "empty": {"type": "folderDropdown", "value": "", "folder": "images"},
+  "dir": {"type": "folderDropdown", "value": "images", "folder": ""},
+  "noFolder": {"type": "folderDropdown", "value": "gone.jpg"}
+})";
+    QString error;
+    const auto calls = restoreCalls(json, dir.path(), &error);
+    QVERIFY(error.isEmpty());
+    QCOMPARE(calls.size(), 3u);
+    QCOMPARE(calls[0].name, u"missing"_s);
+    QCOMPARE(calls[1].name, u"empty"_s);
+    QCOMPARE(calls[2].name, u"dir"_s);
+    for (const auto &call : calls)
+        QVERIFY2(call.value.isNull(), dump(call.value));
+}
+
+void TestPlayerWeb::restoreCalls_wrongValueTypeIsSkipped()
+{
+    const QByteArray json = R"({
+  "a": {"type": "slider", "value": "50"},
+  "b": {"type": "checkbox", "value": 1},
+  "c": {"type": "dropdown", "value": 1.5},
+  "d": {"type": "color", "value": 16746496},
+  "e": {"type": "textbox", "value": null},
+  "f": {"type": "folderDropdown", "value": 3, "folder": "images"},
+  "g": {"type": "slider"},
+  "ok": {"type": "textbox", "value": ""}
+})";
+    QString error;
+    const auto calls = restoreCalls(json, QDir::tempPath(), &error);
+    QVERIFY(error.isEmpty());
+    QCOMPARE(calls.size(), 1u);
+    QCOMPARE(calls[0].name, u"ok"_s);
+    QVERIFY(calls[0].value == QJsonValue(u""_s));
+}
+
+void TestPlayerWeb::restoreCalls_invalidJsonReportsError()
+{
+    QString error;
+    const auto calls = restoreCalls("{\n  \"a\": {\"type\": \"slider\", \"value\": 1},\n  \"b\": oops\n}", {}, &error);
+    QVERIFY(calls.empty());
+    QVERIFY2(error.startsWith(u"line 3"_s), qPrintable(error));
+
+    QVERIFY(restoreCalls("", {}, nullptr).empty());  // no error pointer: still safe
+}
+
+void TestPlayerWeb::restoreCalls_nonObjectRootReportsError()
+{
+    QString error;
+    QVERIFY(restoreCalls("[{\"type\": \"slider\", \"value\": 1}]", {}, &error).empty());
+    QVERIFY(!error.isEmpty());
+}
+
+void TestPlayerWeb::callForCommand_eachLpType()
+{
+    expectCall(callForCommand(command(R"({"Type":12,"Name":"speed","Value":75.0,"Step":1.0})")), u"speed"_s, 75.0);
+    expectCall(callForCommand(command(R"({"Type":13,"Name":"caption","Value":"hi \"there\""})")), u"caption"_s,
+               u"hi \"there\""_s);
+    expectCall(callForCommand(command(R"({"Type":14,"Name":"mode","Value":2})")), u"mode"_s, 2);
+    expectCall(callForCommand(command(R"({"Type":15,"Name":"bg","Value":"images/one.jpg"})")), u"bg"_s,
+               u"images/one.jpg"_s);
+    expectCall(callForCommand(command(R"({"Type":17,"Name":"tint","Value":"#FF8800"})")), u"tint"_s, u"#FF8800"_s);
+    expectCall(callForCommand(command(R"({"Type":18,"Name":"rain","Value":false})")), u"rain"_s, false);
+    expectCall(callForCommand(command(R"({"Type":19,"Name":"scale","Value":3})")), u"scale"_s, 3);
+    expectCall(callForCommand(command(R"({"Type":"lp_slider","Name":"speed","Value":0.25})")), u"speed"_s, 0.25);
+}
+
+void TestPlayerWeb::callForCommand_buttonIsDefaultIsRestoreAll()
+{
+    const CommandCall call = callForCommand(command(R"({"Type":16,"Name":"lively_default_settings_reload","IsDefault":true})"));
+    QVERIFY(std::holds_alternative<RestoreAll>(call));
+    QVERIFY(std::holds_alternative<RestoreAll>(callForCommand(command(R"({"Type":16,"IsDefault":true})"))));
+}
+
+void TestPlayerWeb::callForCommand_buttonPressIsTrue()
+{
+    expectCall(callForCommand(command(R"({"Type":16,"Name":"reset","IsDefault":false})")), u"reset"_s, true);
+    expectCall(callForCommand(command(R"({"Type":16,"Name":"reset"})")), u"reset"_s, true);
+    expectError(callForCommand(command(R"({"Type":16,"Name":"reset","IsDefault":"yes"})")), u"IsDefault"_s);
+}
+
+void TestPlayerWeb::callForCommand_missingNameIsError()
+{
+    expectError(callForCommand(command(R"({"Type":12,"Value":1})")), u"lp_slider: \"Name\""_s);
+    expectError(callForCommand(command(R"({"Type":18,"Name":"","Value":true})")), u"lp_chekbox: \"Name\""_s);
+    expectError(callForCommand(command(R"({"Type":16,"Name":5,"IsDefault":false})")), u"lp_button: \"Name\""_s);
+}
+
+void TestPlayerWeb::callForCommand_wrongValueTypeIsError()
+{
+    expectError(callForCommand(command(R"({"Type":12,"Name":"a","Value":"75"})")), u"lp_slider: \"Value\""_s);
+    expectError(callForCommand(command(R"({"Type":12,"Name":"a"})")), u"lp_slider: \"Value\""_s);
+    expectError(callForCommand(command(R"({"Type":13,"Name":"a","Value":5})")), u"lp_textbox: \"Value\""_s);
+    expectError(callForCommand(command(R"({"Type":14,"Name":"a","Value":1.5})")), u"lp_dropdown: \"Value\""_s);
+    expectError(callForCommand(command(R"({"Type":15,"Name":"a","Value":true})")), u"lp_fdropdown: \"Value\""_s);
+    expectError(callForCommand(command(R"({"Type":17,"Name":"a","Value":null})")), u"lp_cpicker: \"Value\""_s);
+    expectError(callForCommand(command(R"({"Type":18,"Name":"a","Value":"true"})")), u"lp_chekbox: \"Value\""_s);
+    expectError(callForCommand(command(R"({"Type":19,"Name":"a","Value":"2"})")),
+                u"lp_dropdown_scaler: \"Value\""_s);
+}
+
+void TestPlayerWeb::callForCommand_emptyFolderDropdownIsNull()
+{
+    expectCall(callForCommand(command(R"({"Type":15,"Name":"bg","Value":""})")), u"bg"_s, QJsonValue::Null);
+    expectCall(callForCommand(command(R"({"Type":15,"Name":"bg"})")), u"bg"_s, QJsonValue::Null);
+    expectCall(callForCommand(command(R"({"Type":15,"Name":"bg","Value":null})")), u"bg"_s, QJsonValue::Null);
+}
+
+void TestPlayerWeb::callForCommand_otherTypeIsError()
+{
+    expectError(callForCommand(command(R"({"Type":9,"Volume":50})")), u"cmd_volume"_s);
+    expectError(callForCommand(command(R"({"Type":10})")), u"lsp_perfcntr"_s);
+}
+
+QTEST_GUILESS_MAIN(TestPlayerWeb)
+
+#include "tst_playerweb.moc"
