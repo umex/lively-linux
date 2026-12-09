@@ -25,6 +25,26 @@ public static class WallpaperFixture
         return dir;
     }
 
+    /// <summary>
+    /// LivelyProperties.json shaped like upstream ones: one control of each type in a fixed order, an unknown field
+    /// ("custom" on glow), and a slider without step, text or help (zoom). The folder dropdown lists
+    /// "images" with "*.jpg|*.png" and selects "one.jpg".
+    /// </summary>
+    public const string LivelyPropertiesSample = """
+        {
+          "info": { "type": "label", "value": "Sample wallpaper settings" },
+          "speed": { "type": "slider", "text": "Speed", "value": 50, "min": 0, "max": 100, "step": 1, "help": "Animation speed" },
+          "glow": { "type": "checkbox", "text": "Glow", "value": true, "custom": 1 },
+          "mode": { "type": "dropdown", "text": "Mode", "value": 1, "items": [ "a", "b", "c" ] },
+          "tint": { "type": "color", "text": "Tint", "value": "#FF8800" },
+          "caption": { "type": "textbox", "text": "Caption", "value": "hello" },
+          "bg": { "type": "folderDropdown", "text": "Background", "value": "one.jpg", "folder": "images", "filter": "*.jpg|*.png", "help": "Background image" },
+          "zoom": { "type": "slider", "value": 1.5, "min": 0.5, "max": 3 },
+          "scale": { "type": "scalerDropdown", "value": 0, "items": [ "None", "Fill", "Uniform", "UniformFill" ] },
+          "shuffle": { "type": "button", "text": "Shuffle", "value": "Shuffle now" }
+        }
+        """;
+
     /// <summary>Console line the <see cref="CreateWeb"/> page logs once it has drawn a frame.</summary>
     public const string WebPageReadyMessage = "fixture page drawing";
 
