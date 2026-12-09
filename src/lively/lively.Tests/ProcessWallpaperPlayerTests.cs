@@ -380,6 +380,43 @@ public class ProcessWallpaperPlayerTests
     }
 
     [Fact]
+    public void Factory_Webaudio_TurnsOnAudioData()
+    {
+        using var tmp = new TempDirectory();
+
+        var args = WebPlayerArguments(tmp, WebModel(tmp, WallpaperType.webaudio));
+
+        Assert.Single(args, a => a == "--wallpaper-audio");
+        Assert.Equal("true", args[args.IndexOf("--wallpaper-audio") + 1]);
+    }
+
+    [Fact]
+    public void Factory_WebaudioWithAudioArgument_KeepsTheWallpapersValue()
+    {
+        using var tmp = new TempDirectory();
+        var model = Core.Library.LibraryScanner.ScanFolder(
+            WallpaperFixture.CreateLivelyProperties(tmp, "visualizer", "Visualizer", arguments: "--audio false", type: WallpaperType.webaudio))!;
+        Assert.Equal("--audio false", model.LivelyInfo.Arguments);
+
+        var args = WebPlayerArguments(tmp, model);
+
+        Assert.Single(args, a => a == "--wallpaper-audio");
+        Assert.Equal("false", args[args.IndexOf("--wallpaper-audio") + 1]);
+    }
+
+    [Theory]
+    [InlineData(WallpaperType.web)]
+    [InlineData(WallpaperType.url)]
+    public void Factory_Web_DoesNotTurnOnAudioData(WallpaperType type)
+    {
+        using var tmp = new TempDirectory();
+
+        var args = WebPlayerArguments(tmp, WebModel(tmp, type));
+
+        Assert.DoesNotContain("--wallpaper-audio", args);
+    }
+
+    [Fact]
     public void Factory_MissingWebPlayer_SaysHowToBuildIt()
     {
         using var tmp = new TempDirectory();
@@ -433,15 +470,34 @@ public class ProcessWallpaperPlayerTests
         Assert.Throws<WallpaperPlayerException>(() => factory.Create(model, DummyPlayer.Display(), new PlaybackState(0, false)));
     }
 
-    private static LibraryModel WebModel(TempDirectory tmp, WallpaperType type)
+    private static LibraryModel WebModel(TempDirectory tmp, WallpaperType type, string? arguments = null)
     {
         if (type == WallpaperType.url)
         {
-            return new LibraryModel(new LivelyInfoModel { Title = "Site", Type = type, FileName = "https://example.com/page" }, tmp.CreateDirectory("site"));
+            return new LibraryModel(new LivelyInfoModel { Title = "Site", Type = type, FileName = "https://example.com/page", Arguments = arguments },
+                tmp.CreateDirectory("site"));
         }
         var dir = tmp.CreateDirectory("page");
         File.WriteAllText(Path.Combine(dir, "index.html"), "<html></html>");
-        return new LibraryModel(new LivelyInfoModel { Title = "Page", Type = type, FileName = "index.html" }, dir);
+        return new LibraryModel(new LivelyInfoModel { Title = "Page", Type = type, FileName = "index.html", Arguments = arguments }, dir);
+    }
+
+    /// <summary>The web player's arguments (without the executable) for a wallpaper on a Wayland session.</summary>
+    private static List<string> WebPlayerArguments(TempDirectory tmp, LibraryModel model)
+    {
+        // A stand-in for the player: the resolver accepts <name>.dll, and the factory only builds the launch.
+        var players = tmp.CreateDirectory("players");
+        File.WriteAllText(Path.Combine(players, WallpaperPlayerFactory.WebPlayerName + ".dll"), "");
+        var options = new CoreOptions
+        {
+            PlayerLogDirectory = tmp.Combine("logs"),
+            WebProfileDirectory = tmp.Combine("WebEngine"),
+            WallpaperDataDirectory = tmp.Combine("wpdata"),
+            PlayerDirectory = players,
+        };
+        using var player = Assert.IsType<ProcessWallpaperPlayer>(
+            new WallpaperPlayerFactory(options, WaylandBackend()).Create(model, DummyPlayer.Display("DP-2"), new PlaybackState(0, false)));
+        return player.Launch.Arguments.SkipWhile(a => !a.StartsWith("--", StringComparison.Ordinal)).ToList();
     }
 
     private static WaylandDesktopBackend WaylandBackend() =>

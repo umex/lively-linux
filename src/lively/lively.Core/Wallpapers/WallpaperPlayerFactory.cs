@@ -1,3 +1,4 @@
+using lively.Common;
 using lively.Core.Desktop;
 using lively.Models;
 using lively.Models.LivelyControls;
@@ -51,6 +52,14 @@ namespace lively.Core.Wallpapers
                 "--wallpaper-geometry", $"{display.Width}x{display.Height}",
                 "--wallpaper-volume", volume.ToString(System.Globalization.CultureInfo.InvariantCulture),
             });
+            if (model.LivelyInfo.Type == WallpaperType.webaudio && !LivelyArguments.Has(model.LivelyInfo.Arguments, "audio"))
+            {
+                // A webaudio wallpaper is an audio visualizer, and older upstream wallpapers of this type rely on the
+                // type alone instead of writing --audio in their Arguments. One that writes --audio itself keeps its
+                // own value (for example --audio false), so nothing is added then.
+                args.Add(LivelyArguments.Prefix + "audio");
+                args.Add("true");
+            }
             args.AddRange(backend.GetPlayerArguments(display));
 
             var player = backend.PlayerFor(model.LivelyInfo.Type) ?? DummyPlayerName;
