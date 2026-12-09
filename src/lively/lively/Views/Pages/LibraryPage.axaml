@@ -7,6 +7,7 @@
              xmlns:ext="clr-namespace:lively.Helpers.MVVM;assembly=lively"
              xmlns:vm="clr-namespace:lively;assembly=lively"
              xmlns:models="clr-namespace:lively.Models;assembly=lively.Models"
+             xmlns:views="clr-namespace:lively.Views.Pages;assembly=lively"
              x:DataType="vm:LibraryViewModel">
 
   <UserControl.Resources>
@@ -14,7 +15,7 @@
   </UserControl.Resources>
 
   <DockPanel>
-    <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*" Margin="5,0,5,5">
+    <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*" Margin="5,0,5,5">
       <TextBlock Grid.Column="0" Text="Display" VerticalAlignment="Center" Margin="0,0,8,0"/>
       <ComboBox Grid.Column="1" MinWidth="260"
                 ItemsSource="{Binding Displays}"
@@ -32,7 +33,10 @@
               Command="{Binding CloseAllWallpapersCommand}" IsEnabled="{Binding IsCoreAvailable}"/>
       <Button Grid.Column="4" Margin="8,0,0,0" Content="{Binding PauseButtonText}"
               Command="{Binding TogglePauseCommand}" IsEnabled="{Binding IsCoreAvailable}"/>
-      <StackPanel Grid.Column="5" Margin="8,0,0,0" Orientation="Horizontal" Spacing="6"
+      <Button Grid.Column="5" Margin="8,0,0,0" Content="Customise…"
+              ToolTip.Tip="Change the properties of the wallpaper running on the selected display"
+              Command="{Binding CustomiseRunningCommand}"/>
+      <StackPanel Grid.Column="6" Margin="8,0,0,0" Orientation="Horizontal" Spacing="6"
                   IsEnabled="{Binding IsCoreAvailable}"
                   ToolTip.Tip="Wallpaper volume. Video wallpapers play at this level; web wallpapers can only be muted (0) or play at full volume (any other level).">
         <Button MinWidth="76" Content="{Binding MuteButtonText}" Command="{Binding ToggleMuteCommand}"/>
@@ -41,13 +45,13 @@
                 Value="{Binding WallpaperVolume}"/>
         <TextBlock MinWidth="24" VerticalAlignment="Center" Text="{Binding WallpaperVolume}"/>
       </StackPanel>
-      <Button Grid.Column="6" Margin="8,0,0,0" Content="Import…"
+      <Button Grid.Column="7" Margin="8,0,0,0" Content="Import…"
               ToolTip.Tip="Import videos or web pages (.html, .htm)"
               Click="OnImportFilesClick" IsEnabled="{Binding IsCoreAvailable}"/>
-      <Button Grid.Column="7" Margin="8,0,0,0" Content="Import folder…"
+      <Button Grid.Column="8" Margin="8,0,0,0" Content="Import folder…"
               ToolTip.Tip="Import a web page folder (with index.html)"
               Click="OnImportFolderClick" IsEnabled="{Binding IsCoreAvailable}"/>
-      <Button Grid.Column="8" Margin="8,0,0,0" Content="Add URL…" x:Name="AddUrlButton"
+      <Button Grid.Column="9" Margin="8,0,0,0" Content="Add URL…" x:Name="AddUrlButton"
               ToolTip.Tip="Add a website as a wallpaper" IsEnabled="{Binding IsCoreAvailable}">
         <Button.Flyout>
           <Flyout Placement="BottomEdgeAlignedLeft" Opened="OnAddUrlFlyoutOpened">
@@ -59,45 +63,51 @@
           </Flyout>
         </Button.Flyout>
       </Button>
-      <TextBlock Grid.Column="9" Margin="12,0,0,0" VerticalAlignment="Center"
+      <TextBlock Grid.Column="10" Margin="12,0,0,0" VerticalAlignment="Center"
                  Text="{Binding StatusMessage}" TextTrimming="CharacterEllipsis"
                  ToolTip.Tip="{Binding StatusMessage}" Foreground="#BFFFFFFF"/>
     </Grid>
 
-    <ListBox ItemsSource="{Binding LibraryItems}" SelectedItem="{Binding SelectedItem}" Background="Transparent">
-      <ListBox.Styles>
-        <Style Selector="ListBoxItem">
-          <Setter Property="Padding" Value="2.5"/>
-        </Style>
-      </ListBox.Styles>
-      <ListBox.ContextMenu>
-        <ContextMenu>
-          <MenuItem Header="About"/>
-          <MenuItem Header="Set Wallpaper" Command="{Binding SetWallpaperCommand}" CommandParameter="{Binding SelectedItem}"/>
-          <MenuItem Header="Preview Wallpaper"/>
-          <MenuItem Header="Customise Wallpaper"/>
-          <MenuItem Header="Open File Location"/>
-          <MenuItem Header="Export Lively .Zip"/>
-          <MenuItem Header="Delete Wallpaper"/>
-        </ContextMenu>
-      </ListBox.ContextMenu>
-      <ItemsControl.ItemsPanel>
-        <ItemsPanelTemplate>
-          <WrapPanel/>
-        </ItemsPanelTemplate>
-      </ItemsControl.ItemsPanel>
-      <ListBox.ItemTemplate>
-        <DataTemplate x:DataType="models:LibraryModel">
-          <Grid Width="272" Height="153">
-            <Image Source="{Binding ImagePath, Converter={StaticResource variableImage}}"
-              Stretch="UniformToFill"/>
-            <StackPanel VerticalAlignment="Bottom" Height="60" Background="#80000000">
-              <TextBlock Margin="5,0,0,0" Text="{Binding Title}" VerticalAlignment="Bottom"/>
-              <TextBlock Margin="5,0,0,0" TextWrapping="Wrap" FontSize="12.5" Text="{Binding Desc}" Foreground="#BFFFFFFF"/>
-            </StackPanel>
-          </Grid>
-        </DataTemplate>
-      </ListBox.ItemTemplate>
-    </ListBox>
+    <SplitView PanePlacement="Right" DisplayMode="Inline" OpenPaneLength="380"
+               IsPaneOpen="{Binding Properties.IsOpen, Mode=OneWay}">
+      <SplitView.Pane>
+        <views:WallpaperPropertiesView DataContext="{Binding Properties}"/>
+      </SplitView.Pane>
+      <ListBox ItemsSource="{Binding LibraryItems}" SelectedItem="{Binding SelectedItem}" Background="Transparent">
+        <ListBox.Styles>
+          <Style Selector="ListBoxItem">
+            <Setter Property="Padding" Value="2.5"/>
+          </Style>
+        </ListBox.Styles>
+        <ListBox.ContextMenu>
+          <ContextMenu>
+            <MenuItem Header="About"/>
+            <MenuItem Header="Set Wallpaper" Command="{Binding SetWallpaperCommand}" CommandParameter="{Binding SelectedItem}"/>
+            <MenuItem Header="Preview Wallpaper"/>
+            <MenuItem Header="Customise Wallpaper" Command="{Binding CustomiseSelectedCommand}" CommandParameter="{Binding SelectedItem}"/>
+            <MenuItem Header="Open File Location"/>
+            <MenuItem Header="Export Lively .Zip"/>
+            <MenuItem Header="Delete Wallpaper"/>
+          </ContextMenu>
+        </ListBox.ContextMenu>
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <WrapPanel/>
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="models:LibraryModel">
+            <Grid Width="272" Height="153">
+              <Image Source="{Binding ImagePath, Converter={StaticResource variableImage}}"
+                Stretch="UniformToFill"/>
+              <StackPanel VerticalAlignment="Bottom" Height="60" Background="#80000000">
+                <TextBlock Margin="5,0,0,0" Text="{Binding Title}" VerticalAlignment="Bottom"/>
+                <TextBlock Margin="5,0,0,0" TextWrapping="Wrap" FontSize="12.5" Text="{Binding Desc}" Foreground="#BFFFFFFF"/>
+              </StackPanel>
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </SplitView>
   </DockPanel>
 </UserControl>

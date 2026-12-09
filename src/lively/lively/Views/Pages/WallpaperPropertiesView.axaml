@@ -1,0 +1,91 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="380" d:DesignHeight="600"
+             x:Class="lively.Views.Pages.WallpaperPropertiesView"
+             xmlns:vm="clr-namespace:lively;assembly=lively"
+             x:DataType="vm:WallpaperPropertiesViewModel">
+
+  <DockPanel Margin="12,0,12,12">
+    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,4,0,8">
+      <StackPanel Grid.Column="0" VerticalAlignment="Center">
+        <TextBlock Text="Customise" FontSize="12" Foreground="#BFFFFFFF"/>
+        <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold"
+                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}"/>
+      </StackPanel>
+      <Button Grid.Column="1" Content="✕" VerticalAlignment="Top"
+              ToolTip.Tip="Close" Command="{Binding CloseCommand}"/>
+    </Grid>
+
+    <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,8,0,0">
+      <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" FontSize="12" Foreground="#FFFF9A8A"
+                 IsVisible="{Binding StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+        <Button Content="Restore default" Command="{Binding RestoreDefaultCommand}"
+                ToolTip.Tip="Restore the wallpaper's own values on this display"/>
+        <Button Content="Close" Command="{Binding CloseCommand}"/>
+      </StackPanel>
+    </StackPanel>
+
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+      <ItemsControl ItemsSource="{Binding Items}" Margin="0,0,12,0">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Spacing="12"/>
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.DataTemplates>
+          <DataTemplate x:DataType="vm:SliderItem">
+            <StackPanel ToolTip.Tip="{Binding Help}">
+              <TextBlock Text="{Binding Text}"/>
+              <Grid ColumnDefinitions="*,Auto">
+                <Slider Grid.Column="0" Minimum="{Binding Min}" Maximum="{Binding Max}"
+                        TickFrequency="{Binding Step}" SmallChange="{Binding Step}" IsSnapToTickEnabled="True"
+                        Value="{Binding Value}"/>
+                <TextBlock Grid.Column="1" MinWidth="40" Margin="8,0,0,0" VerticalAlignment="Center"
+                           TextAlignment="Right" Text="{Binding ValueText}"/>
+              </Grid>
+            </StackPanel>
+          </DataTemplate>
+          <DataTemplate x:DataType="vm:TextItem">
+            <StackPanel Spacing="4" ToolTip.Tip="{Binding Help}">
+              <TextBlock Text="{Binding Text}"/>
+              <TextBox Text="{Binding Value}"/>
+            </StackPanel>
+          </DataTemplate>
+          <DataTemplate x:DataType="vm:DropdownItem">
+            <StackPanel Spacing="4" ToolTip.Tip="{Binding Help}">
+              <TextBlock Text="{Binding Text}"/>
+              <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Items}" SelectedIndex="{Binding SelectedIndex}"/>
+            </StackPanel>
+          </DataTemplate>
+          <DataTemplate x:DataType="vm:FolderDropdownItem">
+            <StackPanel Spacing="4" ToolTip.Tip="{Binding Help}">
+              <TextBlock Text="{Binding Text}"/>
+              <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Files}" SelectedItem="{Binding SelectedFile}"/>
+            </StackPanel>
+          </DataTemplate>
+          <DataTemplate x:DataType="vm:CheckboxItem">
+            <CheckBox IsChecked="{Binding IsChecked}" Content="{Binding Text}" ToolTip.Tip="{Binding Help}"/>
+          </DataTemplate>
+          <DataTemplate x:DataType="vm:ButtonItem">
+            <StackPanel Spacing="4" ToolTip.Tip="{Binding Help}">
+              <TextBlock Text="{Binding Text}"/>
+              <Button Content="{Binding Label}" Command="{Binding PressCommand}"/>
+            </StackPanel>
+          </DataTemplate>
+          <DataTemplate x:DataType="vm:ColorItem">
+            <StackPanel Orientation="Horizontal" Spacing="8" ToolTip.Tip="{Binding Help}">
+              <ColorPicker Color="{Binding Color, Mode=TwoWay}" IsAlphaEnabled="False" IsAlphaVisible="False"/>
+              <TextBlock Text="{Binding Text}" VerticalAlignment="Center"/>
+            </StackPanel>
+          </DataTemplate>
+          <DataTemplate x:DataType="vm:LabelItem">
+            <TextBlock Text="{Binding Value}" FontWeight="Bold" TextWrapping="Wrap" ToolTip.Tip="{Binding Help}"/>
+          </DataTemplate>
+        </ItemsControl.DataTemplates>
+      </ItemsControl>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

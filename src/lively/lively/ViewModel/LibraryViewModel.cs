@@ -55,6 +55,7 @@ namespace lively
 
             if (core != null)
             {
+                Properties = new WallpaperPropertiesViewModel(core, this.post);
                 core.WallpaperChanged += (_, e) => this.post(() => OnWallpaperChanged(e));
                 core.Error += (_, e) => this.post(() => StatusMessage = $"Error on {e.DisplayId}: {e.Message}");
                 core.DisplaysChanged += (_, _) => this.post(() => _ = ReloadDisplaysAsync());
@@ -76,7 +77,13 @@ namespace lively
         public LibraryModel? SelectedItem
         {
             get { return _selectedItem; }
-            set { SetProperty(ref _selectedItem, value); }
+            set
+            {
+                if (SetProperty(ref _selectedItem, value))
+                {
+                    NotifyCustomiseChanged();
+                }
+            }
         }
 
         public ObservableCollection<DisplayMonitor> Displays { get; } = new ObservableCollection<DisplayMonitor>();
@@ -86,7 +93,13 @@ namespace lively
         public DisplayMonitor? SelectedDisplay
         {
             get { return _selectedDisplay; }
-            set { SetProperty(ref _selectedDisplay, value); }
+            set
+            {
+                if (SetProperty(ref _selectedDisplay, value))
+                {
+                    NotifyCustomiseChanged();
+                }
+            }
         }
 
         /// <summary>Wallpaper folder per display id, as last reported by the core.</summary>
@@ -286,6 +299,7 @@ namespace lively
                 IsPaused = await core.GetPausedAsync();
                 SetVolumeFromCore((await core.GetSettingsAsync()).WallpaperVolume);
                 IsCoreAvailable = true;
+                NotifyCustomiseChanged();
                 StatusMessage = running.Count == 0
                     ? "Ready. Right-click a wallpaper and choose Set Wallpaper."
                     : "Running: " + string.Join(", ", running.Select(x => $"\"{TitleOf(x.Value)}\" on {x.Key}"));
@@ -542,6 +556,7 @@ namespace lively
                 StatusMessage = $"\"{TitleOf(e.FolderPath)}\" is running on {e.DisplayId}.";
             }
             OnPropertyChanged(nameof(RunningWallpapers));
+            NotifyCustomiseChanged();
         }
 
         /// <summary>Re-reads a wallpaper folder whose LivelyInfo.json changed and replaces its tile in place.</summary>
@@ -574,7 +589,85 @@ namespace lively
             {
                 SelectedItem = item;
             }
+            NotifyCustomiseChanged();
         }
+
+        #region properties
+
+        /// <summary>The properties panel; null without a core.</summary>
+        public WallpaperPropertiesViewModel? Properties { get; }
+
+        /// <summary>Display Set/Close and Customise act on: the selected one, else the primary (the first when none is primary).</summary>
+        private string? EffectiveDisplayId =>
+            SelectedDisplay?.Id ?? (Displays.FirstOrDefault(x => x.IsPrimary) ?? Displays.FirstOrDefault())?.Id;
+
+        /// <summary>Opens the properties of a tile that runs on the selected (or primary) display.</summary>
+        [RelayCommand(CanExecute = nameof(CanCustomiseSelected))]
+        private Task CustomiseSelected(LibraryModel? item)
+        {
+            item ??= SelectedItem;
+            var display = EffectiveDisplayId;
+            if (Properties == null || item == null || display == null || !CanCustomise(item, display))
+            {
+                return Task.CompletedTask;
+            }
+            return OpenProperties(display, item);
+        }
+
+        private bool CanCustomiseSelected(LibraryModel? item)
+        {
+            item ??= SelectedItem;
+            var display = EffectiveDisplayId;
+            return Properties != null && item != null && display != null && CanCustomise(item, display);
+        }
+
+        /// <summary>Opens the properties of the wallpaper running on the selected (or primary) display.</summary>
+        [RelayCommand(CanExecute = nameof(CanCustomiseRunning))]
+        private Task CustomiseRunning()
+        {
+            var display = EffectiveDisplayId;
+            var item = display == null ? null : RunningItem(display);
+            if (Properties == null || display == null || item == null || !HasProperties(item))
+            {
+                return Task.CompletedTask;
+            }
+            return OpenProperties(display, item);
+        }
+
+        private bool CanCustomiseRunning()
+        {
+            var display = EffectiveDisplayId;
+            return Properties != null && display != null && RunningItem(display) is { } item && HasProperties(item);
+        }
+
+        private Task OpenProperties(string display, LibraryModel item) =>
+            Properties!.OpenAsync(display, item.LivelyInfoFolderPath, item.Title,
+                Path.GetDirectoryName(item.LivelyPropertyPath) ?? item.LivelyInfoFolderPath);
+
+        /// <summary>The item runs on the display and has a LivelyProperties.json.</summary>
+        private bool CanCustomise(LibraryModel item, string display) =>
+            running.TryGetValue(display, out var folder) && SameFolder(folder, item.LivelyInfoFolderPath) && HasProperties(item);
+
+        /// <summary>The library tile of the wallpaper running on the display, null when none runs or it is not in the library.</summary>
+        private LibraryModel? RunningItem(string display) =>
+            running.TryGetValue(display, out var folder)
+                ? LibraryItems.FirstOrDefault(x => SameFolder(x.LivelyInfoFolderPath, folder))
+                : null;
+
+        // LivelyPropertyPath is set for every local wallpaper; only some have the file.
+        private static bool HasProperties(LibraryModel item) =>
+            item.LivelyPropertyPath != null && File.Exists(item.LivelyPropertyPath);
+
+        private static bool SameFolder(string a, string b) =>
+            string.Equals(Path.TrimEndingDirectorySeparator(a), Path.TrimEndingDirectorySeparator(b), StringComparison.Ordinal);
+
+        private void NotifyCustomiseChanged()
+        {
+            CustomiseSelectedCommand.NotifyCanExecuteChanged();
+            CustomiseRunningCommand.NotifyCanExecuteChanged();
+        }
+
+        #endregion //properties
 
         private string TitleOf(string folder) =>
             LibraryItems.FirstOrDefault(x => x.LivelyInfoFolderPath == folder)?.Title ?? folder;
