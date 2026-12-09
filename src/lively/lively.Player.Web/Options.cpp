@@ -73,6 +73,8 @@ Options Options::parse(const QStringList &args)
             o.propertyPath = value();
         } else if (arg == u"--wallpaper-pause-event"_s) {
             o.pauseEvent = parseBool(arg, value(), o.warnings);
+        } else if (arg == u"--wallpaper-audio"_s) {
+            o.audio = parseBool(arg, value(), o.warnings);
         } else if (arg == u"--web-log"_s) {
             o.logPath = value();
         } else if (arg == u"--web-profile"_s) {

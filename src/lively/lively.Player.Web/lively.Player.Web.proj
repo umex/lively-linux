@@ -11,6 +11,8 @@
     - Missing prerequisites (cmake, a C++ compiler, the Qt 6 WebEngine or LayerShellQt development packages)
       make configure fail: that is a warning, the solution still builds and web wallpapers report the missing
       player. A failing compile once configure succeeded is an error.
+    - Audio data for visualizers (livelyAudioListener) needs the optional libpipewire-0.3 development package.
+      Without it the player still builds, without audio data, and the configure step warns with LIVELYWEB02.
     - -p:BuildWebPlayer=false skips all of it.
   -->
 
@@ -56,6 +58,16 @@
     <Warning Condition="'$(_WebPlayerConfigureFailure)' != ''"
              Code="LIVELYWEB01"
              Text="$(WebPlayerName) was not built: $(_WebPlayerConfigureFailure). Building it needs cmake, a C++ compiler and the Qt 6 WebEngine and LayerShellQt development packages (Fedora: $(WebPlayerPackages)). Web wallpapers report the missing player until then; -p:BuildWebPlayer=false skips this step." />
+    <!--
+      CMake's configure log says whether PipeWire was found. Checked only here, when configure just ran: a later
+      build does not configure again, so the warning shows once per configure.
+    -->
+    <PropertyGroup Condition="'$(_WebPlayerConfigureFailure)' == '' and Exists('$(WebPlayerConfigureLog)')">
+      <_WebPlayerConfigureOutput>$([System.IO.File]::ReadAllText('$(WebPlayerConfigureLog)'))</_WebPlayerConfigureOutput>
+    </PropertyGroup>
+    <Warning Condition="'$(_WebPlayerConfigureFailure)' == '' and Exists('$(WebPlayerConfigureLog)') and $(_WebPlayerConfigureOutput.Contains('lively-player-web audio: missing'))"
+             Code="LIVELYWEB02"
+             Text="$(WebPlayerName) is built without audio data for visualizers: pkg-config did not find libpipewire-0.3. Install pipewire-devel (Ubuntu: libpipewire-0.3-dev) and run dotnet clean (CMake caches the probe), or pass -DLIVELY_WEB_AUDIO=OFF in WebPlayerCMakeArgs to turn it off." />
     <Touch Condition="'$(_WebPlayerConfigureFailure)' == ''" Files="$(WebPlayerConfigureStamp)" AlwaysCreate="true" />
   </Target>
 
