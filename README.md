@@ -24,8 +24,9 @@ Video and web wallpapers play on **KDE Plasma (Wayland)** <br>
 through `lively-player-mpv` and `lively-player-web`. <br>
 Importing videos, HTML pages and website addresses, <br>
 pause / resume and restoring the wallpapers at login work. <br>
-Lively web wallpapers with a `LivelyProperties.json` can be customised. <br>
-Audio data for visualizers and now-playing information do not exist yet.
+Lively web wallpapers with a `LivelyProperties.json` can be customised, <br>
+and audio visualizers get audio data through PipeWire. <br>
+Now-playing information does not exist yet.
 
 See the **[Revival Plan]** for the roadmap.
 
@@ -110,12 +111,16 @@ Interfaces, error names, `busctl` examples, start-up and the player protocol are
 
     ```shell
     sudo dnf install gcc-c++ cmake qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwebengine-devel layer-shell-qt-devel
+    sudo dnf install pipewire-devel   # optional: audio data for visualizers (Ubuntu: libpipewire-0.3-dev)
     ```
 
     `dotnet build` then builds `lively-player-web` with CMake. <br>
-    At run time it needs `qt6-qtwebengine` and `layer-shell-qt`. <br>
+    At run time it needs `qt6-qtwebengine` and `layer-shell-qt`, <br>
+    and `pipewire-libs` for audio data (present on every PipeWire desktop). <br>
     Without these packages the build prints warning `LIVELYWEB01` and goes on; <br>
     web wallpapers then fail with a message naming the packages. <br>
+    Without `pipewire-devel` it prints warning `LIVELYWEB02` and builds the player <br>
+    without audio data; run `dotnet clean` after installing it (CMake caches the check). <br>
     `dotnet build -p:BuildWebPlayer=false` skips the player. <br>
     *Ubuntu 24.04 ships LayerShellQt for Qt 5 only, so the web player cannot be built there.*
 

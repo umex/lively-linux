@@ -237,7 +237,7 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md)):
     takes the mouse clicks meant for them. Plasma's desktop and the wallpaper are both
     background-layer surfaces; KWin draws the one mapped last on top and a client cannot lower
     itself. Accepted by the user for Phase 4a on 2026-11-20; see the option under Phase 7.
-  - Audio visualizers get no audio data until Phase 4b's audio part.
+  - Audio visualizers got no audio data in Phase 4a; 4b.2 (done) added it.
   - `mediump` precision: on Mesa/AMD, QtWebEngine's ANGLE uses the OpenGL ES backend and the
     driver really runs `mediump` at reduced (16-bit) precision (`getShaderPrecisionFormat` reports
     10 bits). Pages that rely on desktop Chrome treating `mediump` as `highp` can render wrongly;
@@ -299,10 +299,46 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#livelyproperties-a
   primary one when none is selected); `url` wallpapers have no properties; a `folderDropdown`
   lists only the top level of its folder.
 
-#### 4b.2 Audio data for visualizers through PipeWire (not done)
+#### 4b.2 Audio data for visualizers through PipeWire (done)
 
-- Planned: the player captures the default sink's monitor with libpipewire and hands the page
-  128 values (`livelyAudioListener`), for wallpapers started with `--audio`.
+Notes on what was built (details in [docs/ipc.md](docs/ipc.md#audio-data)):
+
+- Option: `lively-player-web` takes `--wallpaper-audio [true|false]`, from the wallpaper's
+  `Arguments` (`--audio`); for type `webaudio` the core adds `--wallpaper-audio true` unless the
+  `Arguments` already pass `--audio`.
+- Capture: a PipeWire capture stream through libpipewire on its own thread loop, node
+  `lively-player-web-capture` (`application.name` `lively-player-web`), with
+  `stream.capture.sink=true`, so it records the monitor of the default output and follows a change
+  of the default output, and so includes the wallpaper's own sound, as upstream's WASAPI loopback
+  does. It asks for F32, 48 kHz, stereo and lets PipeWire convert. The node is passive
+  (`node.passive=true`): it does not keep the sink awake, gets no data while nothing plays, and
+  negotiates its format only once something plays.
+- Page: right after every load and again 2 s later the player asks the page's main world whether
+  `livelyAudioListener` is a function; without it the capture is never started. The capture runs
+  only while a page is loaded, not suspended, and listening; otherwise the stream is corked, and
+  frames that arrive then are dropped. After 250 ms without a frame the page gets one all-zero
+  frame, so bars settle.
+- Frames: `livelyAudioListener(array)` with 128 numbers from 0 to 1 (4 decimals), at most about 60
+  per second (about 47 in practice with the 1024-frame node latency). A 1024-point FFT of the mono
+  mix (Hann window); bins 1 to 128 (about 47 Hz to 6 kHz at 48 kHz), linear as upstream's.
+- Shaping: v = min(1, (2 · m)^0.5) of the magnitude m (a full-scale sine is 1.0), eased down with
+  s · 0.7 + v · 0.3 and jumping up at once. This differs from upstream's raw magnitudes on purpose,
+  so quiet passages still move the bars; the constants are `AudioTuning` in `AudioSpectrum.h`.
+- Build: the CMake option `LIVELY_WEB_AUDIO` (on) looks for `libpipewire-0.3` with pkg-config;
+  without it the player is built with a stub that reports itself unavailable, and
+  `lively.Player.Web.proj` warns with `LIVELYWEB02`. `pipewire-devel` (Ubuntu
+  `libpipewire-0.3-dev`) is optional at build time; `pipewire-libs` is on every PipeWire desktop.
+  The CI Fedora job installs `pipewire-devel`. Without a PipeWire server the page still loads,
+  without audio data (`audio: cannot start capture: <reason>`).
+- Tests: Qt Test unit tests for the FFT, the spectrum and the option (no PipeWire server needed),
+  and a real-player test (`AudioListener_GetsFramesOf128Numbers`) that checks the probe, the
+  capture start and, when the system plays sound, a frame of 128 numbers.
+- Checked on 2026-12-09 on Fedora 44 with PipeWire 1.6.11 with a test tone on a muted sink: the
+  capture node and its format, corking and uncorking on pause and resume (log), and the frames
+  reaching the page (about 47 per second, 128 numbers, a 440 Hz tone peaking in its bin). The
+  manual check with the WebGL Fluid Simulation wallpaper and `pw-top` is pending.
+- Left for later: tuning the shaping against more upstream visualizers; checking whether Plasma
+  shows an audio-recording indicator while a visualizer plays.
 
 #### 4b.3 Now-playing through MPRIS (not done)
 
