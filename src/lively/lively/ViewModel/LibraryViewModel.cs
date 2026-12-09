@@ -55,7 +55,17 @@ namespace lively
 
             if (core != null)
             {
-                Properties = new WallpaperPropertiesViewModel(core, this.post);
+                var properties = new WallpaperPropertiesViewModel(core, this.post);
+                Properties = properties;
+                properties.PropertyChanged += (_, e) =>
+                {
+                    // The panel shows its own status only while it is open; a failed open or a close by itself would be silent.
+                    if (e.PropertyName == nameof(WallpaperPropertiesViewModel.StatusMessage) && !properties.IsOpen
+                        && !string.IsNullOrEmpty(properties.StatusMessage))
+                    {
+                        StatusMessage = properties.StatusMessage;
+                    }
+                };
                 core.WallpaperChanged += (_, e) => this.post(() => OnWallpaperChanged(e));
                 core.Error += (_, e) => this.post(() => StatusMessage = $"Error on {e.DisplayId}: {e.Message}");
                 core.DisplaysChanged += (_, _) => this.post(() => _ = ReloadDisplaysAsync());

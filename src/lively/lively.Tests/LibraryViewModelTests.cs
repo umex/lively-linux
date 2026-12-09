@@ -704,6 +704,20 @@ public sealed class LibraryViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task CustomiseSelected_ReadError_GoesToStatusMessage()
+    {
+        var (vm, props, _) = await CreateWithPropertiesAsync();
+        vm.SelectedDisplay = vm.Displays.Single(x => x.Id == "DP-1");
+        core.Properties.Remove("DP-1");
+        core.RaiseWallpaperChanged("DP-1", props.LivelyInfoFolderPath);
+
+        await vm.CustomiseSelectedCommand.ExecuteAsync(props);
+
+        Assert.False(vm.Properties!.IsOpen);
+        Assert.Contains("Could not read the properties", vm.StatusMessage);
+    }
+
+    [Fact]
     public async Task CustomiseRunning_OpensPanelForRunningWallpaper()
     {
         var (vm, props, rain) = await CreateWithPropertiesAsync();
