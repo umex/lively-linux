@@ -63,80 +63,62 @@ void fft(std::span<std::complex<float>> data)
     transform(data, twiddles(data.size()));
 }
 
-AudioSpectrum::AudioSpectrum(AudioTuning tuning)
-    : m_tuning(tuning)
-    , m_window(FftSize)
-    , m_twiddles(twiddles(FftSize))
+AudioSpectrum::AudioSpectrum()
+    : m_twiddles(twiddles(FftSize))
 {
-    // The periodic Hann window, whose coefficients sum to FftSize / 2; the sum still comes from the table so
-    // the normalisation matches the window exactly.
-    double sum = 0.0;
-    for (std::size_t i = 0; i < FftSize; ++i) {
-        const double phase = 2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(FftSize);
-        const double w = 0.5 * (1.0 - std::cos(phase));
-        m_window[i] = static_cast<float>(w);
-        sum += w;
-    }
-    m_windowSum = static_cast<float>(sum);
 }
 
-AudioSpectrum::Frame AudioSpectrum::magnitudes(std::span<const float> mono) const
-{
-    std::vector<std::complex<float>> block(FftSize);
-    const std::size_t count = std::min(mono.size(), FftSize);
-    for (std::size_t i = 0; i < count; ++i)
-        block[i] = finiteOrZero(mono[i]);
-    return bins(block);
-}
-
-AudioSpectrum::Frame AudioSpectrum::analyze(std::span<const float> interleaved, int channels)
+AudioSpectrum::Frame AudioSpectrum::magnitudes(std::span<const float> interleaved, int channels) const
 {
     std::vector<std::complex<float>> block(FftSize);
     if (channels >= 1) {
         const auto stride = static_cast<std::size_t>(channels);
-        const std::size_t count = std::min(interleaved.size() / stride, FftSize);
+        const std::size_t available = interleaved.size() / stride;
+        const std::size_t count = std::min(available, BlockFrames);
+        // The newest frames: the last count whole frames of the span.
+        const std::size_t first = available - count;
         for (std::size_t i = 0; i < count; ++i) {
-            const float left = finiteOrZero(interleaved[i * stride]);
-            block[i] = channels == 1 ? left : (left + finiteOrZero(interleaved[i * stride + 1])) * 0.5f;
+            const std::size_t at = (first + i) * stride;
+            const float left = finiteOrZero(interleaved[at]);
+            block[2 * i] = left;
+            block[2 * i + 1] = channels == 1 ? left : finiteOrZero(interleaved[at + 1]);
         }
     }
-    const Frame raw = bins(block);
+    transform(block, m_twiddles);
+
+    // 1 / sqrt(FftSize) as upstream's MathNet scaling, times sqrt(UpstreamLength / FftSize) so a tone reaches
+    // the value of upstream's longer transform.
+    const float scale = static_cast<float>(std::sqrt(static_cast<double>(UpstreamLength))
+                                           / static_cast<double>(FftSize));
+    Frame frame{};
     for (std::size_t k = 0; k < Bands; ++k)
-        m_previous[k] = shape(raw[k], m_previous[k], m_tuning);
-    return m_previous;
+        frame[k] = std::abs(block[k]) * scale;
+    return frame;
 }
 
-float AudioSpectrum::shape(float magnitude, float previous, const AudioTuning &tuning)
+AudioSpectrum::Frame AudioSpectrum::analyze(std::span<const float> interleaved, int channels)
 {
-    if (!std::isfinite(previous))
-        previous = 0.0f;
-    float v = 0.0f;
-    if (std::isfinite(magnitude) && magnitude > 0.0f)
-        v = std::min(1.0f, std::pow(tuning.gain * magnitude, tuning.exponent));
-    if (v >= previous)
-        return v;
-    return previous * tuning.decay + v * (1.0f - tuning.decay);
+    const Frame current = magnitudes(interleaved, channels);
+
+    // Upstream's vertical smoothing: the mean magnitude of the last two frames.
+    Frame vertical = current;
+    if (m_hasPrevious) {
+        for (std::size_t k = 0; k < Bands; ++k)
+            vertical[k] = (current[k] + m_previous[k]) * 0.5f;
+    }
+    m_previous = current;
+    m_hasPrevious = true;
+
+    // Upstream's horizontal smoothing: the sum over h in [max(i - 1, 0), min(i + 1, 128)) divided by
+    // (1 + 1) * 2, so a bin and the one below it, over 4.
+    Frame out{};
+    for (std::size_t i = 0; i < Bands; ++i)
+        out[i] = ((i > 0 ? vertical[i - 1] : 0.0f) + vertical[i]) / 4.0f;
+    return out;
 }
 
 void AudioSpectrum::reset()
 {
     m_previous.fill(0.0f);
-}
-
-const AudioTuning &AudioSpectrum::tuning() const
-{
-    return m_tuning;
-}
-
-// Windows and transforms a mono block of FftSize samples in place, and returns m = 2|X| / sum(window) of bins
-// 1..Bands.
-AudioSpectrum::Frame AudioSpectrum::bins(std::vector<std::complex<float>> &block) const
-{
-    for (std::size_t i = 0; i < FftSize; ++i)
-        block[i] *= m_window[i];
-    transform(block, m_twiddles);
-    Frame frame{};
-    for (std::size_t k = 0; k < Bands; ++k)
-        frame[k] = 2.0f * std::abs(block[k + 1]) / m_windowSum;
-    return frame;
+    m_hasPrevious = false;
 }

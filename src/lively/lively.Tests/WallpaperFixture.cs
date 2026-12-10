@@ -107,7 +107,8 @@ public static class WallpaperFixture
     /// <summary>
     /// Writes a webaudio wallpaper (LivelyInfo.json with <c>--audio</c>, no thumbnail, index.html) and returns its
     /// path. The page defines livelyAudioListener and logs, on its first call only, <c>audio &lt;length&gt;
-    /// &lt;every value a number in 0..1&gt;</c> (<see cref="AudioFrameMessage"/> when the frame is right), and
+    /// &lt;every value a finite number &gt;= 0&gt;</c> (<see cref="AudioFrameMessage"/> when the frame is right; the
+    /// values are upstream's uncapped magnitudes), and
     /// <see cref="WebPageReadyMessage"/> once after its first frame.
     /// </summary>
     public static string CreateAudioVisualizer(TempDirectory root, string folderName, string title)
@@ -141,7 +142,7 @@ public static class WallpaperFixture
         function livelyAudioListener(a) {
           if (heard) return;
           heard = true;
-          console.log('audio ' + a.length + ' ' + a.every(x => typeof x === 'number' && x >= 0 && x <= 1));
+          console.log('audio ' + a.length + ' ' + a.every(x => typeof x === 'number' && Number.isFinite(x) && x >= 0));
         }
         let logged = false;
         function frame() {

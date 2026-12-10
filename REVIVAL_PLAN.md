@@ -318,12 +318,16 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#audio-data)):
   only while a page is loaded, not suspended, and listening; otherwise the stream is corked, and
   frames that arrive then are dropped. After 250 ms without a frame the page gets one all-zero
   frame, so bars settle.
-- Frames: `livelyAudioListener(array)` with 128 numbers from 0 to 1 (4 decimals), at most about 60
-  per second (about 47 in practice with the 1024-frame node latency). A 1024-point FFT of the mono
-  mix (Hann window); bins 1 to 128 (about 47 Hz to 6 kHz at 48 kHz), linear as upstream's.
-- Shaping: v = min(1, (2 · m)^0.5) of the magnitude m (a full-scale sine is 1.0), eased down with
-  s · 0.7 + v · 0.3 and jumping up at once. This differs from upstream's raw magnitudes on purpose,
-  so quiet passages still move the bars; the constants are `AudioTuning` in `AudioSpectrum.h`.
+- Frames: `livelyAudioListener(array)` with 128 non-negative numbers (4 decimals), about 20 per
+  second (one per 50 ms of audio, as upstream's loopback buffers).
+- Analysis: mirrors upstream's `NAudioVisualizerService`, as real visualizers are tuned to its
+  numbers (the WebGL Fluid Simulation wallpaper reacts only above 0.4 and reads index 0 as DC).
+  The newest 2048 frames interleaved as one series (L0 R0 L1 R1 …, as upstream transforms its
+  interleaved buffer), a 4096-point FFT without a window, magnitudes |X| · √4800 / 4096 (upstream's
+  1/√N scaling matched to its 4800-float buffer), the mean of the last two frames, then
+  (m[i−1] + m[i]) / 4. Index 0 is DC, bins are 23.4 Hz wide at 48 kHz (upstream's 20 Hz), and
+  values are uncapped: a full-scale tone is about 8.7. An earlier version sent normalised, shaped
+  values from 0 to 1, which upstream visualizers barely reacted to.
 - Build: the CMake option `LIVELY_WEB_AUDIO` (on) looks for `libpipewire-0.3` with pkg-config;
   without it the player is built with a stub that reports itself unavailable, and
   `lively.Player.Web.proj` warns with `LIVELYWEB02`. `pipewire-devel` (Ubuntu
@@ -335,9 +339,10 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#audio-data)):
   capture start and, when the system plays sound, a frame of 128 numbers.
 - Checked on 2026-12-09 on Fedora 44 with PipeWire 1.6.11 with a test tone on a muted sink: the
   capture node and its format, corking and uncorking on pause and resume (log), and the frames
-  reaching the page (about 47 per second, 128 numbers, a 440 Hz tone peaking in its bin). The
-  manual check with the WebGL Fluid Simulation wallpaper and `pw-top` is pending.
-- Left for later: tuning the shaping against more upstream visualizers; checking whether Plasma
+  reaching the page (128 numbers, a 440 Hz tone peaking in its bin; about 47 per second with the
+  earlier analysis). The manual check with the WebGL Fluid Simulation wallpaper and `pw-top` is
+  pending.
+- Left for later: checking more upstream visualizers against Windows; checking whether Plasma
   shows an audio-recording indicator while a visualizer plays.
 
 #### 4b.3 Now-playing through MPRIS (not done)
