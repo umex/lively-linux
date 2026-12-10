@@ -377,11 +377,14 @@ The wallpaper's own file is never written. The core keeps one copy per wallpaper
 ~/.local/share/lively-wallpaper/library/saveData/wpdata/<wallpaper folder name>/<display>/LivelyProperties.json
 ```
 
-- It is created from the wallpaper's file when missing.
+- It is created from the wallpaper's file when missing. The copy is always written in normalised
+  form (Newtonsoft's indented output), never as the wallpaper's raw text: the player parses it
+  strictly with `QJsonDocument`, and upstream files may contain trailing commas or comments.
 - Otherwise it is merged with the wallpaper's file when a web wallpaper starts and on every
   properties call: controls added or removed by the wallpaper follow it, a saved value is kept when
   the control still exists with the same type and still accepts the value, and an unreadable copy
-  is replaced. A copy that differs only in layout is not rewritten.
+  is replaced. The copy is rewritten only when its text differs from the normalised merge, so a
+  copy not yet in normalised form is rewritten once.
 - Writes go to a temporary file that is renamed over the copy.
 - When the wallpaper's file is invalid the player gets no `--wallpaper-property` and the page
   keeps its own defaults (a warning in `daemon.log`).
