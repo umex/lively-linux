@@ -258,12 +258,13 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md)):
 - Not verified: removal of an output while a page runs, compositors without layer-shell and
   fractional scaling.
 
-### Phase 4b — Web wallpapers: Lively wallpapers
+### Phase 4b — Web wallpapers: Lively wallpapers (done)
 
-Delivered as one pull request per part, each off `main`.
+Delivered as one pull request per part, each off `main`. All three parts are done; two things
+upstream has are not part of 4b:
 
 - `livelySystemInformation` is not planned for 4b.
-- `videostream` (YouTube and other streams through mpv + yt-dlp) moved to a later phase on
+- `videostream` (YouTube and other streams through mpv + yt-dlp) moved to Phase 5 on
   2026-12-09: no streams for now, only video files.
 
 #### 4b.1 LivelyProperties panel and JavaScript bridge (done)
@@ -345,10 +346,43 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#audio-data)):
 - Left for later: checking more upstream visualizers against Windows; checking whether Plasma
   shows an audio-recording indicator while a visualizer plays.
 
-#### 4b.3 Now-playing through MPRIS (not done)
+#### 4b.3 Now-playing through MPRIS (done)
 
-- Planned: the daemon watches MPRIS players and sends `lsp_nowplaying` to the players started with
-  `--system-nowplaying` (`livelyCurrentTrack`).
+Notes on what was built (details in [docs/ipc.md](docs/ipc.md#now-playing)):
+
+- Direction: upstream's Windows player read the media session itself. Here the daemon reads the
+  session's MPRIS players and sends `lsp_nowplaying` (`Info`, or `null` when nothing plays) to the
+  players of wallpapers whose `Arguments` pass `--system-nowplaying`. `NowPlayingInfo` mirrors
+  upstream's `NowPlayingModel`, so the JSON matches.
+- Player: `lively-player-web` takes `--wallpaper-system-nowplaying [true|false]` and calls
+  `livelyCurrentTrack(data)` with one string, the compact JSON text of `Info` or `null`, which
+  pages parse as they do with upstream. It keeps the last value, replays it after every load
+  (after the properties restore) and holds it while suspended, like the other page calls.
+- Mapping: `xesam:title`, `xesam:artist` (joined with ", "), `xesam:album`, `xesam:albumArtist`,
+  `xesam:trackNumber`, `xesam:genre` and `mpris:artUrl`. Reading tolerates players that send other
+  types or a single string for an array. `AlbumTrackCount` is 0, `Subtitle` is "" and
+  `PlaybackType` is "Music"; missing strings are "", as upstream wallpapers concatenate them
+  without checking.
+- Selection: the player that most recently started playing, else the paused one that changed
+  last, else `null`; a stopped player counts as none.
+- Cover art: base64 without a `data:` prefix, at most 512 KiB, which keeps the message below the
+  player's 1 MiB line limit. `file://` covers are read every time; `http(s)://` covers are fetched
+  with a 5 s timeout, `image/*` only, and cached by URL, failures included; other schemes give
+  none.
+- Lifecycle: `NowPlayingService` in `lively.Core`, started by the daemon on its bus connection.
+  It watches the bus only while a running wallpaper asks for the track: two match rules
+  (`NameOwnerChanged` in the `org.mpris.MediaPlayer2` namespace, `PropertiesChanged` of
+  `org.mpris.MediaPlayer2.Player`), `ListNames` and `GetAll` at the start, then one `GetAll` per
+  player 100 ms after a change. The rules go when the last such wallpaper closes, so the daemon
+  has no MPRIS traffic otherwise. A message is sent when the result changes and to a wallpaper as
+  it starts.
+- Tests: unit tests for the metadata mapping and the cover loader (sizes, schemes, content types,
+  the cache); D-Bus tests with a fake MPRIS player under a private bus-name namespace (watching
+  only while needed, a new wallpaper getting the current track, one message per change, a player
+  leaving, Playing over Paused, a wallpaper without the option, file covers, two wallpapers); Qt
+  Test unit tests for the option and the string argument; a real-player test
+  (`CurrentTrack_IsPassedAsJsonStringAndReplayedOnResume`) for the call, the held call on resume
+  and the replay after a reload.
 
 ### Phase 4.5 — Span a web wallpaper across all monitors
 

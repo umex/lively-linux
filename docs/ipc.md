@@ -19,8 +19,9 @@ Lively Linux runs as three kinds of processes:
   `lively-daemon` owns the daemon bus name (D-Bus activation, else it starts the daemon itself,
   see [Start-up](#start-up)), then talks to it over the session bus.
 - **lively-daemon** hosts `lively.Core`: displays, settings, the wallpaper layout, the import of
-  videos, web pages and website addresses, the users' `LivelyProperties.json` values and the
-  player processes. It keeps running when the UI is closed.
+  videos, web pages and website addresses, the users' `LivelyProperties.json` values, the
+  now-playing track of MPRIS players and the player processes. It keeps running when the UI is
+  closed.
 - **Players** render one wallpaper on one display:
 
   | Session | `video`, `gif` | `web`, `webaudio`, `url` | Other wallpaper types |
@@ -240,6 +241,7 @@ to the daemon, else `dotnet <player>.dll`:
 | `--wallpaper-property <path>` (`lively-player-web`, when the wallpaper has a `LivelyProperties.json`) | the display's copy ([below](#the-users-copy)) |
 | `--wallpaper-pause-event [true\|false]` (`lively-player-web`, from the wallpaper's `Arguments`) | `true` (no value is true; also `1`/`0`) |
 | `--wallpaper-audio [true\|false]` (`lively-player-web`, from the wallpaper's `Arguments`, or added by the core for type `webaudio`) | `true` (no value is true; also `1`/`0`) |
+| `--wallpaper-system-nowplaying [true\|false]` (`lively-player-web`, from the wallpaper's `Arguments`: `--system-nowplaying`) | `true` (no value is true; also `1`/`0`) |
 
 For `url` wallpapers `--wallpaper-url` is the address; for other types an absolute path.
 
@@ -275,8 +277,8 @@ takes `--dummy-load-delay <ms>`, `--dummy-hang` and `--dummy-fail`.
 | 7 | `cmd_suspend` | core → player | |
 | 8 | `cmd_resume` | core → player | |
 | 9 | `cmd_volume` | core → player | `Volume` (0-100) |
-| 10 | `lsp_perfcntr` | core → player | (Phase 4b, not done) |
-| 11 | `lsp_nowplaying` | core → player | (Phase 4b, MPRIS PR) |
+| 10 | `lsp_perfcntr` | core → player | (not planned) |
+| 11 | `lsp_nowplaying` | core → player | `Info`: the track, an object with the `NowPlayingInfo` fields, or `null` when nothing plays ([Now playing](#now-playing)). Upstream's Windows player read the media session itself; here the core reads MPRIS and sends it |
 | 12 | `lp_slider` | core → player | `Name`, `Value` (number), `Step` |
 | 13 | `lp_textbox` | core → player | `Name`, `Value` (string) |
 | 14 | `lp_dropdown` | core → player | `Name`, `Value` (int, item index) |
@@ -288,13 +290,14 @@ takes `--dummy-load-delay <ms>`, `--dummy-hang` and `--dummy-fail`.
 
 The core sends `cmd_close` (close), `cmd_suspend` and `cmd_resume` (`SetPaused`, and
 `cmd_suspend` after a load while paused), `cmd_volume` (a changed `WallpaperVolume`),
-`cmd_screenshot` (the thumbnail of a web wallpaper) and the `lp_*` commands
-(`SetWallpaperProperty`, `ResetWallpaperProperties`). `cmd_reload` and a mute (`cmd_volume` 0,
-remembering the previous volume) exist in `IWallpaperPlayer` but nothing in the core calls them yet.
+`cmd_screenshot` (the thumbnail of a web wallpaper), `lsp_nowplaying` (to wallpapers that ask for
+it) and the `lp_*` commands (`SetWallpaperProperty`, `ResetWallpaperProperties`). `cmd_reload`
+and a mute (`cmd_volume` 0, remembering the previous volume) exist in `IWallpaperPlayer` but nothing in the core calls them yet.
 `lively-player-mpv` handles `cmd_close`, `cmd_suspend`, `cmd_resume`, `cmd_volume` and
-`cmd_reload` and logs the others; `lively-player-web` handles those, `cmd_screenshot` and the
+`cmd_reload` and logs the others; `lively-player-web` handles those, `cmd_screenshot`, the
 `lp_*` commands (each becomes a `livelyPropertyListener(name, value)` call in the page, see
-[LivelyProperties and the JavaScript API](#livelyproperties-and-the-javascript-api));
+[LivelyProperties and the JavaScript API](#livelyproperties-and-the-javascript-api)) and
+`lsp_nowplaying` (a `livelyCurrentTrack` call, see [Now playing](#now-playing));
 `lively-player-dummy` logs every command and exits on `cmd_close`. Players echo each command as
 `msg_console` `received <name>`.
 
@@ -429,12 +432,15 @@ the function is not disturbed.
   `livelyWallpaperPlaybackChanged('{"IsPaused":true}')` on `cmd_suspend`, before it is frozen, and
   `livelyWallpaperPlaybackChanged('{"IsPaused":false}')` after `cmd_resume`. The argument is a JSON
   text, as upstream sends it. The log gets `playback event: paused` / `running`.
+- **Now playing:** with `--wallpaper-system-nowplaying` each `lsp_nowplaying` becomes one
+  `livelyCurrentTrack(data)` call, and every load gets the last one again
+  ([below](#now-playing)).
 - **No page:** before the first load has finished, while a load runs, and while an error page is
   shown, calls are dropped (logged once per property as `page call dropped (no page): …`); the
-  next load restores everything from the file.
-- **Suspended:** a frozen page runs nothing, so calls are held: one per property (the last value
-  wins), at most 64 (the oldest goes first). After the resume they run in order, followed by the
-  `IsPaused:false` event. A new load discards them.
+  next load restores everything from the file and replays the last track.
+- **Suspended:** a frozen page runs nothing, so calls are held: one per property and one for the
+  track (the last value wins), at most 64 (the oldest goes first). After the resume they run in
+  order, followed by the `IsPaused:false` event. A new load discards them.
 - **Audio data:** with `--wallpaper-audio` the page gets `livelyAudioListener(array)` many times a
   second ([below](#audio-data)). These calls are never held.
 
@@ -492,6 +498,91 @@ loopback capture. The capture includes the wallpaper's own sound.
   `libpipewire-0.3-dev`; optional, see [lively-player-web](#lively-player-web)) and at run time
   (Fedora `pipewire-libs`, present on every PipeWire desktop).
 
+### Now playing
+
+With `--wallpaper-system-nowplaying` (the wallpaper's `Arguments` pass `--system-nowplaying`) the
+page learns which track the desktop plays. Upstream's Windows player read the media session
+itself; here the daemon reads the session's MPRIS players (bus names `org.mpris.MediaPlayer2.*`)
+and sends `lsp_nowplaying` to the player, which calls the page.
+
+- **The call:** `livelyCurrentTrack(data)` with one string argument: the compact JSON text of the
+  message's `Info`, or the text `null` when nothing plays. The page parses it, as with upstream:
+
+  ```
+  < {"Type":11,"Info":{"AlbumArtist":"Various","AlbumTitle":"Best Of","AlbumTrackCount":0,"Artist":"Band","Genres":["Rock","Pop"],"PlaybackType":"Music","Subtitle":"","Thumbnail":"iVBORw0KGgo=","Title":"Song","TrackNumber":3}}
+    page: livelyCurrentTrack('{"AlbumArtist":"Various","AlbumTitle":"Best Of",…,"TrackNumber":3}')
+  < {"Type":11,"Info":null}
+    page: livelyCurrentTrack('null')
+  ```
+
+  The player writes the text again from the parsed object, with the keys in alphabetical order.
+- **Fields:**
+
+  | Field | From the MPRIS `Metadata` |
+  | --- | --- |
+  | `Title` | `xesam:title` |
+  | `Artist` | `xesam:artist`, the names joined with `, ` |
+  | `AlbumTitle` | `xesam:album` |
+  | `AlbumArtist` | `xesam:albumArtist`, the names joined with `, ` |
+  | `TrackNumber` | `xesam:trackNumber`; 0 when missing |
+  | `Genres` | `xesam:genre`, an array; empty when missing |
+  | `Thumbnail` | the cover at `mpris:artUrl` as base64 (below), or `null` |
+  | `AlbumTrackCount` | always 0: MPRIS has no track count |
+  | `Subtitle` | always `""` |
+  | `PlaybackType` | always `"Music"` |
+
+  A missing string is `""`, never `null`, because upstream wallpapers concatenate the fields without
+  checking. A value of an unexpected type counts as missing; a single string is accepted where an
+  array is expected, as some players send one.
+- **Which player:** the one that most recently started playing (`PlaybackStatus` `Playing`); with
+  none playing, the paused one whose status or track changed last; with neither, `null`. A
+  stopped player counts as none, as does a player whose properties cannot be read.
+- **Cover art:** `Thumbnail` is the image's bytes as base64, without a `data:` prefix; its type is
+  not sent. A `file://` URL is read every time (players reuse one path for changing covers). An
+  `http://` or `https://` URL is fetched with a 5 s timeout, accepted only with an `image/*` or no
+  `Content-Type`, and cached by URL (the last 16), failures included. Covers over 512 KiB, other
+  schemes (a bare path too) and failures give `null`. The cap keeps the message well below the
+  player's line limit: `lively-player-web` drops a stdin line over 1 MiB.
+- **When:** the daemon sends a message when the result changes (the same text is not sent twice),
+  and the current one to a wallpaper that starts on a display. The player keeps the last one. It
+  calls the page for each message, again after every successful load (after the properties
+  restore), and while suspended holds the call (the last one wins) until the resume, like the other
+  page calls. A message that arrives while no page is loaded is replayed by the next load.
+- **The daemon side:** the daemon watches the bus only while a running wallpaper has
+  `--system-nowplaying`. Then it has two match rules: `NameOwnerChanged` with
+  `arg0namespace='org.mpris.MediaPlayer2'`, and `PropertiesChanged` on `/org/mpris/MediaPlayer2`
+  with `arg0='org.mpris.MediaPlayer2.Player'`. At the start it lists the bus names (`ListNames`)
+  and reads each player's properties with `GetAll`; after that, a `PropertiesChanged` signal
+  leads to a `GetAll` of its player 100 ms later, which covers the signals in between. Bus calls
+  give up after 5 s. When the last such wallpaper closes, the rules are removed and the players
+  forgotten, so `busctl --user monitor` shows no MPRIS traffic from the daemon. The daemon looks
+  for the option only, not its value: with `--system-nowplaying false` it still sends, and the
+  player ignores the messages.
+- **Logs:** `daemon.log` gets `Now playing: <artist> - <title> (<bus name>)` or
+  `Now playing: nothing` for each change. The player's log gets
+  `nowplaying: ignored, started without --wallpaper-system-nowplaying` (once),
+  `nowplaying: replayed after load` and `page call held: nowplaying`.
+- **A page:**
+
+  ```html
+  <p id="track"></p>
+  <img id="cover" hidden>
+  <script>
+    function livelyCurrentTrack(data) {
+      const t = JSON.parse(data);  // null when nothing plays
+      document.getElementById('track').textContent = t ? `${t.Artist} – ${t.Title}` : '';
+      const cover = document.getElementById('cover');
+      cover.hidden = !t?.Thumbnail;
+      if (t?.Thumbnail) cover.src = 'data:image/jpeg;base64,' + t.Thumbnail;
+    }
+  </script>
+  ```
+
+  As the type is not sent, the page names one; Chromium sniffs the image, so
+  `data:image/jpeg;base64,` also shows a PNG cover.
+
+`playerctl metadata` (package `playerctl`) shows what the players publish.
+
 ### The flow over D-Bus
 
 ```
@@ -523,7 +614,7 @@ The `Arguments` of `LivelyInfo.json` reach the player as described under [Launch
 | --- | --- | --- |
 | `--pause-event true` | `--wallpaper-pause-event true` | `livelyWallpaperPlaybackChanged` (above). |
 | `--audio` | `--wallpaper-audio` | `livelyAudioListener` ([Audio data](#audio-data)). A `webaudio` wallpaper gets `--wallpaper-audio true` without it. |
-| `--system-nowplaying` | `--wallpaper-system-nowplaying` | Accepted and ignored until the MPRIS part of Phase 4b. |
+| `--system-nowplaying` | `--wallpaper-system-nowplaying` | `livelyCurrentTrack` ([Now playing](#now-playing)). |
 
 `livelySystemInformation` (`lsp_perfcntr`) is not planned.
 
@@ -541,7 +632,7 @@ busctl --user call $D SetWallpaperProperty sss DP-1 shuffle null         # press
 busctl --user call $D ResetWallpaperProperties s DP-1
 busctl --user monitor io.github.lively_linux.Daemon                      # shows WallpaperPropertiesChanged
 cat ~/.local/share/lively-wallpaper/library/saveData/wpdata/<wallpaper folder>/DP-1/LivelyProperties.json
-grep -E 'properties:|page call|playback event|audio:' ~/.local/state/lively-wallpaper/logs/player-web-DP-1.log
+grep -E 'properties:|page call|playback event|audio:|nowplaying:' ~/.local/state/lively-wallpaper/logs/player-web-DP-1.log
 ```
 
 A page with `function livelyPropertyListener(name, value) { console.log(name, value); }` shows
@@ -668,8 +759,9 @@ with `LIVELYWEB02`. CMake caches the probe, so run `dotnet clean` after installi
 
 **Arguments:** the `--wallpaper-*` set above (`--wallpaper-output`, else `--wallpaper-display`, is
 required), `--web-log <path>`, `--web-profile <dir>`, `--wallpaper-property <path>`,
-`--wallpaper-pause-event [true|false]` and `--wallpaper-audio [true|false]`
-([Audio data](#audio-data)). `--wallpaper-url` is an absolute path, a
+`--wallpaper-pause-event [true|false]`, `--wallpaper-audio [true|false]`
+([Audio data](#audio-data)) and `--wallpaper-system-nowplaying [true|false]`
+([Now playing](#now-playing)). `--wallpaper-url` is an absolute path, a
 `file:` URL or an `http(s)` URL; `--wallpaper-type url` also marks the page as remote. Unknown
 `--wallpaper-*` arguments are ignored, other unknown options are logged.
 
@@ -736,6 +828,8 @@ shader pipeline cache to `~/.cache/lively-wallpaper/lively-player-web`
   ([LivelyProperties and the JavaScript API](#livelyproperties-and-the-javascript-api)).
   With `--wallpaper-audio`, `cmd_suspend` corks the audio capture and `cmd_resume` uncorks it
   ([Audio data](#audio-data)).
+- With `--wallpaper-system-nowplaying`, `lsp_nowplaying` becomes a `livelyCurrentTrack` call
+  ([Now playing](#now-playing)); without it the message is logged once and ignored.
 - Every command is echoed as `msg_console` `received <name>`; a malformed line is answered with
   `invalid message: …` (category 1).
 
@@ -759,8 +853,8 @@ and device pixel ratio, the profile, load events, the WebGL line, received comma
 resume, the `properties:` lines (`properties: restored N from <path>` or the reason a file could
 not be used), held and dropped page calls, playback events, the `audio:` lines (`capture connecting`,
 `capture started (<rate> Hz, <channels> ch)`, `corked`, `uncorked`,
-`no livelyAudioListener, capture off`, `cannot start capture: <reason>`), screenshots, refusals, page console
-messages, Qt warnings (`qt: …`) and the exit reason and code.
+`no livelyAudioListener, capture off`, `cannot start capture: <reason>`), the `nowplaying:` lines,
+screenshots, refusals, page console messages, Qt warnings (`qt: …`) and the exit reason and code.
 
 **Tests:** the parts that need only Qt Core (properties, page calls, options, protocol, the audio
 spectrum) are the
@@ -769,9 +863,9 @@ with CTest; the CMake option `LIVELY_WEB_TESTS`, on by default, builds it). Afte
 run `ctest --test-dir lively.Player.Web/obj/Debug/cmake --output-on-failure` from `src/lively`
 (`build` for the build alone, below); CI's Fedora job runs it too. `dotnet test` drives the real
 player for loading, pause and resume, screenshots, exit codes, the properties restore, `lp_*`
-calls, the pause event, held calls and `livelyAudioListener` frames (`WebPlayerProcessTests`). The
-unit tests need no PipeWire server; the audio test passes without one, or without sound playing,
-and says so in its output.
+calls, the pause event, held calls, `livelyAudioListener` frames and `livelyCurrentTrack` calls
+(`WebPlayerProcessTests`). The unit tests need no PipeWire server; the audio test passes without
+one, or without sound playing, and says so in its output.
 
 **Limitations:**
 
@@ -783,8 +877,7 @@ and says so in its output.
   is clicked in the wallpaper (mouse input works); the profile keeps the choice.
 - No keyboard input, so pages that need a login cannot be signed into.
 - Desktop icons and widgets are covered on KDE, as with `lively-player-mpv`.
-- No now-playing (`--wallpaper-system-nowplaying`) yet: the next Phase 4b part.
-  `livelySystemInformation` is not planned.
+- `livelySystemInformation` is not planned.
 - Audio data: the bins are 23.4 Hz wide rather than upstream's 20 Hz (a 4096-point transform
   instead of 4800), so a tone lands at an index about 15 % lower than on Windows. Plasma may show
   an audio-recording indicator while a visualizer plays; whether it does was not yet checked.
@@ -807,6 +900,7 @@ $P --wallpaper-url ~/pages/aurora.html --wallpaper-type web --wallpaper-output D
 {"Type":9,"Volume":50}                                              # unmute (0 mutes)
 {"Type":6,"Format":0,"FilePath":"/tmp/shot.jpg","Delay":500,"Width":480}
 {"Type":12,"Name":"speed","Value":75,"Step":1}                      # livelyPropertyListener("speed", 75)
+{"Type":11,"Info":{"Title":"Song","Artist":"Band"}}                 # with --wallpaper-system-nowplaying: livelyCurrentTrack('{"Artist":"Band","Title":"Song"}')
 {"Type":5}                                                          # exit 0; Ctrl+D and kill -TERM also exit 0
 ```
 
