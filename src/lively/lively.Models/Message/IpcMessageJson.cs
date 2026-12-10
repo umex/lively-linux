@@ -24,7 +24,7 @@ namespace lively.Models.Message
         }
 
         /// <summary>
-        /// Parses one line. Returns null for message types without a class (msg_hwnd, lsp_*) or unknown types.
+        /// Parses one line. Returns null for message types without a class (msg_hwnd, lsp_perfcntr) or unknown types.
         /// </summary>
         /// <exception cref="JsonException">Malformed JSON, not an object, or no usable "Type" field.</exception>
         public static IpcMessage Deserialize(string line)

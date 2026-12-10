@@ -7,7 +7,7 @@ namespace lively.Models.Message
     /// <summary>
     /// Deserializes an <see cref="IpcMessage"/> into its concrete class based on the "Type" field.
     /// "Type" may be the integer value or the enum name. Message types without a class
-    /// (msg_hwnd, lsp_*) and unknown values give null. Writing uses the default serializer.
+    /// (msg_hwnd, lsp_perfcntr) and unknown values give null. Writing uses the default serializer.
     /// </summary>
     public class IpcMessageConverter : JsonConverter
     {
@@ -89,7 +89,8 @@ namespace lively.Models.Message
                 case MessageType.lp_cpicker: return new LivelyColorPicker();
                 case MessageType.lp_chekbox: return new LivelyCheckbox();
                 case MessageType.lp_dropdown_scaler: return new LivelyDropdownScaler();
-                default: return null; // msg_hwnd, lsp_perfcntr, lsp_nowplaying: no class yet.
+                case MessageType.lsp_nowplaying: return new LivelySystemNowPlaying();
+                default: return null; // msg_hwnd, lsp_perfcntr: no class.
             }
         }
     }
