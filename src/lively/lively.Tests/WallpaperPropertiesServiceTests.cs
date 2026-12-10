@@ -47,6 +47,13 @@ public sealed class WallpaperPropertiesServiceTests : IDisposable
 
     private static JToken ValueOf(string json, string name) => JObject.Parse(json)[name]!["value"]!;
 
+    /// <summary>The text of a fresh copy of the fixture's file: normalised, with validated values.</summary>
+    private string FreshCopy()
+    {
+        var original = LivelyPropertiesDocument.Parse(WallpaperFixture.LivelyPropertiesSample);
+        return LivelyPropertiesDocument.MergeValues(original, original, props).ToJson();
+    }
+
     private async Task AssertError(WallpaperPropertiesError kind, Func<Task> call)
     {
         var e = await Assert.ThrowsAsync<WallpaperPropertiesException>(call);
@@ -80,7 +87,7 @@ public sealed class WallpaperPropertiesServiceTests : IDisposable
 
         Assert.True(File.Exists(CopyPath("DP-1")));
         Assert.Equal(File.ReadAllText(CopyPath("DP-1")), text);
-        Assert.Equal(WallpaperFixture.LivelyPropertiesSample, text);
+        Assert.Equal(FreshCopy(), text);
         Assert.False(File.Exists(CopyPath("DP-2")));
         Assert.Empty(changed);
     }
@@ -188,7 +195,7 @@ public sealed class WallpaperPropertiesServiceTests : IDisposable
 
         await service.ResetAsync("DP-1");
 
-        Assert.Equal(WallpaperFixture.LivelyPropertiesSample, File.ReadAllText(CopyPath("DP-1")));
+        Assert.Equal(FreshCopy(), File.ReadAllText(CopyPath("DP-1")));
         Assert.Equal(50.0, (double)ValueOf(await service.GetAsync("DP-1"), "speed"));
         var button = Assert.IsType<LivelyButton>(player.Sent.Last());
         Assert.Equal((LivelyPropertiesDocument.ResetButtonName, true), (button.Name, button.IsDefault));

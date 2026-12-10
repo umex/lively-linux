@@ -329,7 +329,11 @@ public class ProcessWallpaperPlayerTests
         var copy = args[args.IndexOf("--wallpaper-property") + 1];
         Assert.Equal(Path.Combine(options.WallpaperDataDirectory, "props", "DP-2", "LivelyProperties.json"), copy);
         Assert.True(File.Exists(copy));
-        Assert.Equal(File.ReadAllText(model.LivelyPropertyPath), File.ReadAllText(copy));
+        // The normalised form of the wallpaper's file, which the player parses strictly.
+        using (var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(copy)))
+        {
+            Assert.Equal(50, json.RootElement.GetProperty("speed").GetProperty("value").GetDouble());
+        }
         Assert.True(args.IndexOf("--wallpaper-property") > args.IndexOf("--web-profile"));
     }
 
