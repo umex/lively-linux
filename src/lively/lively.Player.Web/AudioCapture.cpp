@@ -24,8 +24,8 @@ namespace {
 constexpr std::uint32_t RequestedRate = 48000;
 constexpr std::uint32_t RequestedChannels = 2;
 
-// About 60 frames a second: one analysis per rate / FramesPerSecond new frames.
-constexpr std::uint32_t FramesPerSecond = 60;
+// 20 frames a second, as upstream's ~50 ms loopback buffers: one analysis per rate / FramesPerSecond new frames.
+constexpr std::uint32_t FramesPerSecond = 20;
 
 // A passive node does not keep the sink (and the graph) running on its own: when nothing plays, the sink can
 // suspend and the stream simply gets no data. Drop this if WirePlumber refuses to link a passive capture
@@ -86,7 +86,7 @@ struct AudioCapture::Impl
 
     // Loop thread only.
     AudioSpectrum spectrum;
-    std::vector<float> samples;  // interleaved, the newest FftSize frames at most
+    std::vector<float> samples;  // interleaved, the newest BlockFrames frames at most
     std::uint32_t rate = 0;
     std::uint32_t channels = 0;
     std::uint32_t sinceAnalysis = 0;  // frames received since the last analysis
@@ -173,16 +173,17 @@ void AudioCapture::Impl::process()
         const auto *first = reinterpret_cast<const float *>(static_cast<const std::uint8_t *>(d->data) + offset);
         samples.insert(samples.end(), first, first + std::size_t(frames) * channels);
 
-        // Only the newest FftSize frames are ever analysed.
-        const std::size_t keep = AudioSpectrum::FftSize * channels;
+        // Only the newest BlockFrames frames are ever analysed.
+        const std::size_t keep = AudioSpectrum::BlockFrames * channels;
         if (samples.size() > keep)
             samples.erase(samples.begin(), samples.end() - std::ptrdiff_t(keep));
 
         sinceAnalysis += frames;
         const std::uint32_t hop = std::max<std::uint32_t>(1, rate / FramesPerSecond);
         if (sinceAnalysis >= hop && samples.size() == keep) {
-            // Not sinceAnalysis -= hop: a large buffer must not cause a burst of analyses of the same samples.
-            sinceAnalysis = 0;
+            // The remainder carries over, so the rate averages rate / hop whatever the buffer size; capped below
+            // hop, so a large buffer cannot cause a run of analyses on the next buffers.
+            sinceAnalysis = std::min(sinceAnalysis - hop, hop - 1);
             Mailbox update;
             update.frame = spectrum.analyze(samples, int(channels));
             publish(std::move(update));

@@ -47,20 +47,45 @@ const char *dump(const QJsonValue &value)
     return text.constData();
 }
 
-// count samples of amplitude * sin(2 pi frequency t) at 48 kHz.
-std::vector<float> sine(double frequency, float amplitude, std::size_t count = AudioSpectrum::FftSize)
+// frames frames of offset + amplitude * sin(2 pi frequency t) at 48 kHz, the same sample in each of channels
+// interleaved channels.
+std::vector<float> tone(double frequency, float amplitude, int channels = 2, float offset = 0.0f,
+                        std::size_t frames = AudioSpectrum::BlockFrames)
 {
-    std::vector<float> samples(count);
-    for (std::size_t i = 0; i < count; ++i) {
+    std::vector<float> samples;
+    samples.reserve(frames * static_cast<std::size_t>(channels));
+    for (std::size_t i = 0; i < frames; ++i) {
         const double t = static_cast<double>(i) / 48000.0;
-        samples[i] = amplitude * static_cast<float>(std::sin(2.0 * std::numbers::pi * frequency * t));
+        const float value = offset + amplitude * static_cast<float>(std::sin(2.0 * std::numbers::pi * frequency * t));
+        for (int c = 0; c < channels; ++c)
+            samples.push_back(value);
     }
     return samples;
 }
 
-// Bin 21 of a 1024-point FFT at 48 kHz (21 * 46.875 Hz), which is Frame index 20.
-constexpr double binFrequency = 984.375;
-constexpr std::size_t binIndex = 20;
+// The tone of the spectrum tests: exactly 20 cycles in a 2048-frame block, 20 * 48000 / 2048 = 468.75 Hz. The
+// interleaved series runs at 96000 samples a second, so it is bin 20 * 96000 / 4096 = 20 of the 4096-point
+// transform, with no leakage into the other bins.
+constexpr std::size_t toneBin = 20;
+constexpr double toneFrequency = toneBin * 48000.0 / AudioSpectrum::BlockFrames;
+
+// The page value a single frame of that tone with L = R gives at toneBin and toneBin + 1, worked out by hand:
+// - one channel s_n has a 2048-point DFT with |S_20| = amplitude * 2048 / 2;
+// - the interleaved series repeats each sample (x_2n = x_2n+1 = s_n), so X_k = (1 + e^(-2 pi i k / 4096)) S_k
+//   and |X_20| = 2 cos(pi * 20 / 4096) |S_20|, while X_19 = X_21 = 0;
+// - the magnitude is vs[20] = |X_20| * sqrt(4800) / 4096 (vs[19] = vs[21] = 0);
+// - out[20] = (vs[19] + vs[20]) / 4 and out[21] = (vs[20] + vs[21]) / 4, both vs[20] / 4.
+// That is amplitude * sqrt(4800) / 8 * cos(pi * 20 / 4096), 8.6597 at full scale (upstream: sqrt(4800) / 8).
+double toneValue(double amplitude)
+{
+    const double channelBin = amplitude * static_cast<double>(AudioSpectrum::BlockFrames) / 2.0;
+    const double interleavedBin =
+        2.0 * std::cos(std::numbers::pi * static_cast<double>(toneBin) / static_cast<double>(AudioSpectrum::FftSize))
+        * channelBin;
+    const double magnitude = interleavedBin * std::sqrt(static_cast<double>(AudioSpectrum::UpstreamLength))
+                             / static_cast<double>(AudioSpectrum::FftSize);
+    return magnitude / 4.0;
+}
 
 bool near(float actual, float expected, float tolerance)
 {
@@ -104,13 +129,14 @@ private slots:
     void options_audioBadValueIsFalse();
 
     void fft_matchesNaiveDft();
-    void spectrum_fullScaleSineIsOneAtItsBin();
-    void spectrum_amplitudeScalesLinearly();
     void spectrum_silenceIsZero();
-    void spectrum_oppositeChannelsCancel();
-    void spectrum_has128Outputs();
+    void spectrum_fullScaleSineAtItsBinAndTheNext();
+    void spectrum_amplitudeScalesLinearly();
+    void spectrum_dcIsAtIndexZero();
+    void spectrum_averagesTwoFrames();
+    void spectrum_has128UncappedOutputs();
+    void spectrum_monoIsStereoWithEqualChannels();
     void spectrum_nonFiniteSamplesAreSilence();
-    void shape_clampsAndDecays();
 
 private:
     void expectCall(const CommandCall &call, const QString &name, const QJsonValue &value);
@@ -477,69 +503,111 @@ void TestPlayerWeb::fft_matchesNaiveDft()
     }
 }
 
-void TestPlayerWeb::spectrum_fullScaleSineIsOneAtItsBin()
+void TestPlayerWeb::spectrum_silenceIsZero()
 {
-    const AudioSpectrum spectrum;
-    const AudioSpectrum::Frame m = spectrum.magnitudes(sine(binFrequency, 1.0f));
-    QVERIFY2(near(m[binIndex], 1.0f, 0.02f), qPrintable(QString::number(m[binIndex])));
-    QVERIFY2(m[60] < 0.01f, qPrintable(QString::number(m[60])));
-    QVERIFY2(m[0] < 0.01f, qPrintable(QString::number(m[0])));
+    AudioSpectrum spectrum;
+    const std::vector<float> silence(AudioSpectrum::BlockFrames * 2, 0.0f);
+    for (float value : spectrum.magnitudes(silence, 2))
+        QCOMPARE(value, 0.0f);
+    for (int round = 0; round < 2; ++round) {
+        for (float value : spectrum.analyze(silence, 2))
+            QCOMPARE(value, 0.0f);
+    }
+}
+
+void TestPlayerWeb::spectrum_fullScaleSineAtItsBinAndTheNext()
+{
+    // The worked-out value is upstream's sqrt(4800) / 8 but for the cos(pi * 20 / 4096) of the interleaving.
+    const double expected = toneValue(1.0);
+    QVERIFY(std::abs(expected - std::sqrt(4800.0) / 8.0) < 0.01);
+
+    AudioSpectrum spectrum;
+    const AudioSpectrum::Frame frame = spectrum.analyze(tone(toneFrequency, 1.0f), 2);
+    for (std::size_t index : {toneBin, toneBin + 1}) {
+        QVERIFY2(std::abs(frame[index] - expected) < 0.03 * expected,
+                 qPrintable(u"index %1: %2, expected %3"_s.arg(index).arg(frame[index]).arg(expected)));
+    }
+    QVERIFY2(frame[60] < 0.2f, qPrintable(QString::number(frame[60])));
+    QVERIFY2(frame[toneBin - 1] < 0.2f, qPrintable(QString::number(frame[toneBin - 1])));
+    QVERIFY2(frame[toneBin + 2] < 0.2f, qPrintable(QString::number(frame[toneBin + 2])));
 }
 
 void TestPlayerWeb::spectrum_amplitudeScalesLinearly()
 {
-    const AudioSpectrum spectrum;
-    const AudioSpectrum::Frame m = spectrum.magnitudes(sine(binFrequency, 0.1f));
-    QVERIFY2(near(m[binIndex], 0.1f, 0.002f), qPrintable(QString::number(m[binIndex])));
+    const double expected = toneValue(0.1);
+    AudioSpectrum spectrum;
+    const AudioSpectrum::Frame frame = spectrum.analyze(tone(toneFrequency, 0.1f), 2);
+    QVERIFY2(std::abs(frame[toneBin] - expected) < 0.03 * expected, qPrintable(QString::number(frame[toneBin])));
+    QVERIFY2(std::abs(frame[toneBin + 1] - expected) < 0.03 * expected,
+             qPrintable(QString::number(frame[toneBin + 1])));
 }
 
-void TestPlayerWeb::spectrum_silenceIsZero()
+void TestPlayerWeb::spectrum_dcIsAtIndexZero()
+{
+    // A constant c in both channels: X_0 = 4096 c and every other bin is 0, so vs[0] = 4096 c * sqrt(4800) / 4096
+    // = c sqrt(4800). out[0] = vs[0] / 4, and the neighbour smoothing carries it into out[1] = (vs[0] + vs[1]) / 4
+    // as upstream's does; nothing above.
+    constexpr float offset = 0.5f;
+    const double expected = offset * std::sqrt(static_cast<double>(AudioSpectrum::UpstreamLength)) / 4.0;
+    AudioSpectrum spectrum;
+    const AudioSpectrum::Frame frame = spectrum.analyze(tone(toneFrequency, 0.0f, 2, offset), 2);
+    QVERIFY2(std::abs(frame[0] - expected) < 0.01 * expected, qPrintable(QString::number(frame[0])));
+    QVERIFY2(std::abs(frame[1] - expected) < 0.01 * expected, qPrintable(QString::number(frame[1])));
+    for (std::size_t index = 2; index < AudioSpectrum::Bands; ++index)
+        QVERIFY2(frame[index] < 1e-3f, qPrintable(u"index %1: %2"_s.arg(index).arg(frame[index])));
+}
+
+void TestPlayerWeb::spectrum_averagesTwoFrames()
 {
     AudioSpectrum spectrum;
-    const std::vector<float> silence(AudioSpectrum::FftSize * 2, 0.0f);
-    for (float value : spectrum.magnitudes(std::span(silence).first(AudioSpectrum::FftSize)))
-        QCOMPARE(value, 0.0f);
+    const std::vector<float> loud = tone(toneFrequency, 1.0f);
+    const std::vector<float> silence(loud.size(), 0.0f);
+    const float first = spectrum.analyze(loud, 2)[toneBin];
+
+    // A silent frame after the tone: each bin is the mean of the two frames' magnitudes, so half.
+    const float second = spectrum.analyze(silence, 2)[toneBin];
+    QVERIFY2(near(second, first / 2.0f, 1e-4f * first), qPrintable(u"%1 then %2"_s.arg(first).arg(second)));
+
+    // Two tone frames average to the tone itself.
+    spectrum.analyze(loud, 2);
+    QVERIFY(near(spectrum.analyze(loud, 2)[toneBin], first, 1e-4f * first));
+
+    // reset forgets the previous frame: silence alone is zeros.
+    spectrum.reset();
     for (float value : spectrum.analyze(silence, 2))
         QCOMPARE(value, 0.0f);
 }
 
-void TestPlayerWeb::spectrum_oppositeChannelsCancel()
-{
-    const std::vector<float> left = sine(binFrequency, 0.8f);
-    std::vector<float> stereo(left.size() * 2);
-    for (std::size_t i = 0; i < left.size(); ++i) {
-        stereo[2 * i] = left[i];
-        stereo[2 * i + 1] = -left[i];
-    }
-    AudioSpectrum spectrum;
-    for (float value : spectrum.analyze(stereo, 2))
-        QCOMPARE(value, 0.0f);
-}
-
-void TestPlayerWeb::spectrum_has128Outputs()
+void TestPlayerWeb::spectrum_has128UncappedOutputs()
 {
     static_assert(std::tuple_size_v<AudioSpectrum::Frame> == 128);
     AudioSpectrum spectrum;
-    const std::vector<float> loud = sine(binFrequency, 1.0f);
-    for (int round = 0; round < 3; ++round) {
-        const AudioSpectrum::Frame frame = spectrum.analyze(loud, 1);
-        QCOMPARE(frame.size(), 128u);
-        for (float value : frame)
-            QVERIFY2(value >= 0.0f && value <= 1.0f, qPrintable(QString::number(value)));
-        QCOMPARE(frame[binIndex], 1.0f);
-    }
+    const AudioSpectrum::Frame frame = spectrum.analyze(tone(toneFrequency, 1.0f), 2);
+    QCOMPARE(frame.size(), 128u);
+    for (float value : frame)
+        QVERIFY2(value >= 0.0f && std::isfinite(value), qPrintable(QString::number(value)));
+    QVERIFY2(frame[toneBin] > 1.0f, qPrintable(QString::number(frame[toneBin])));
+}
 
-    // A drop to silence decays, and reset forgets the previous frame.
-    const std::vector<float> silence(AudioSpectrum::FftSize, 0.0f);
-    QVERIFY(near(spectrum.analyze(silence, 1)[binIndex], 0.7f, 1e-6f));
-    spectrum.reset();
-    QCOMPARE(spectrum.analyze(silence, 1)[binIndex], 0.0f);
+void TestPlayerWeb::spectrum_monoIsStereoWithEqualChannels()
+{
+    AudioSpectrum mono;
+    AudioSpectrum stereo;
+    AudioSpectrum surround;
+    const std::vector<float> one = tone(toneFrequency, 0.7f, 1, 0.1f);
+    const std::vector<float> two = tone(toneFrequency, 0.7f, 2, 0.1f);
+    // A third channel is ignored.
+    std::vector<float> three = tone(toneFrequency, 0.7f, 3, 0.1f);
+    for (std::size_t i = 2; i < three.size(); i += 3)
+        three[i] = 0.9f;
+    QCOMPARE(mono.analyze(one, 1), stereo.analyze(two, 2));
+    QCOMPARE(surround.analyze(three, 3), stereo.analyze(two, 2));
 }
 
 void TestPlayerWeb::spectrum_nonFiniteSamplesAreSilence()
 {
     AudioSpectrum spectrum;
-    std::vector<float> samples(AudioSpectrum::FftSize * 2, std::numeric_limits<float>::quiet_NaN());
+    std::vector<float> samples(AudioSpectrum::BlockFrames * 2, std::numeric_limits<float>::quiet_NaN());
     samples[10] = std::numeric_limits<float>::infinity();
     samples[11] = -std::numeric_limits<float>::infinity();
     for (float value : spectrum.analyze(samples, 2))
@@ -549,24 +617,6 @@ void TestPlayerWeb::spectrum_nonFiniteSamplesAreSilence()
         QCOMPARE(value, 0.0f);
     for (float value : spectrum.analyze(samples, 0))
         QCOMPARE(value, 0.0f);
-}
-
-void TestPlayerWeb::shape_clampsAndDecays()
-{
-    const AudioTuning tuning;
-    QCOMPARE(tuning.gain, 2.0f);
-    QCOMPARE(tuning.exponent, 0.5f);
-    QCOMPARE(tuning.decay, 0.7f);
-
-    QCOMPARE(AudioSpectrum::shape(1.0f, 0.0f, tuning), 1.0f);  // sqrt(2) is clamped
-    QVERIFY(near(AudioSpectrum::shape(0.25f, 0.0f, tuning), std::sqrt(0.5f), 1e-5f));
-    QVERIFY(near(AudioSpectrum::shape(0.0f, 1.0f, tuning), 0.7f, 1e-6f));  // a drop decays
-    QVERIFY(near(AudioSpectrum::shape(0.25f, 0.1f, tuning), std::sqrt(0.5f), 1e-5f));  // a rise is immediate
-    QVERIFY(near(AudioSpectrum::shape(0.125f, 1.0f, tuning), 0.7f + 0.5f * 0.3f, 1e-5f));
-
-    QCOMPARE(AudioSpectrum::shape(-1.0f, 0.0f, tuning), 0.0f);
-    QCOMPARE(AudioSpectrum::shape(std::numeric_limits<float>::quiet_NaN(), 0.0f, tuning), 0.0f);
-    QCOMPARE(AudioSpectrum::shape(0.0f, std::numeric_limits<float>::quiet_NaN(), tuning), 0.0f);
 }
 
 QTEST_GUILESS_MAIN(TestPlayerWeb)

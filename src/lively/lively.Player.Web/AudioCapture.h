@@ -9,7 +9,7 @@
 #include <memory>
 
 // Captures what the default output plays (the monitor of the default sink) through PipeWire and turns it into the
-// 128 numbers of livelyAudioListener, about 60 times a second while there is sound. PipeWire runs the stream on
+// 128 numbers of livelyAudioListener, about 20 times a second while there is sound. PipeWire runs the stream on
 // its own thread loop; frames reach the main thread through a one-slot mailbox, so a slow main thread only ever
 // sees the newest frame. Without PipeWire at build time (LIVELY_WEB_AUDIO off or not found) the same class is
 // a stub whose start() fails.
@@ -43,8 +43,8 @@ public:
 signals:
     // The real format, once per start(), when PipeWire has negotiated it.
     void started(int rate, int channels);
-    // The shaped numbers for the page, at most about 60 per second. After 250 ms without one (the sink went
-    // quiet or stopped delivering) one all-zero frame follows, so a visualizer settles.
+    // The numbers for the page, about 20 per second. After 250 ms without one (the sink went quiet or stopped
+    // delivering) one all-zero frame follows, so a visualizer settles.
     void frame(const AudioSpectrum::Frame &frame);
     // A connection or stream failure, once per start().
     void failed(const QString &reason);

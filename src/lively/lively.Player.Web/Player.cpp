@@ -572,8 +572,8 @@ void Player::sendAudioFrame(const AudioSpectrum::Frame &frame)
     // emits a last all-zero frame, which a page being replaced or frozen does not need.
     if (!m_contentLoaded || m_pageLoading || m_suspended)
         return;
-    // Four decimals are plenty for bars and keep the script short; rounding by multiplication is far cheaper
-    // than formatting each number to significant digits (128 numbers, 60 times a second).
+    // Four decimals are plenty for a visualizer and keep the script short; rounding by multiplication is far
+    // cheaper than formatting each number to significant digits (128 numbers, 20 times a second).
     QJsonArray values;
     for (const float value : frame)
         values.append(std::round(double(value) * 10000.0) / 10000.0);

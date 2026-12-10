@@ -467,18 +467,23 @@ loopback capture. The capture includes the wallpaper's own sound.
   the format it grants is logged as `audio: capture started (<rate> Hz, <channels> ch)`. Because
   the node is passive, the stream gets no data while nothing plays, and the format (and so that
   line) comes only once something plays.
-- **Frames:** each frame is one call `livelyAudioListener(array)` with 128 numbers from 0 to 1,
-  rounded to 4 decimals, at most about 60 per second (about 47 in practice with the 1024-frame
-  latency). Frames that arrive while the stream is corked or a load runs are dropped. After 250 ms
-  without a frame (the sink went idle) the page gets one all-zero frame, so bars settle.
-- **Analysis:** the newest 1024 frames are mixed to mono ((L + R) / 2; the first two channels when
-  there are more), Hann-windowed and transformed (1024-point FFT). FFT bins 1 to 128 become the
-  array (index 0 is bin 1): linear bins like upstream's, 46.875 Hz wide at 48 kHz, so about 47 Hz
-  to 6 kHz. A bin's magnitude is m = 2|X| / Σw, which puts a full-scale sine at 1.0. The page gets
-  v = min(1, (gain · m)^exponent) with gain 2 and exponent 0.5, so quiet passages still move the
-  bars, smoothed on the way down: s = v when v ≥ s, else s · 0.7 + v · 0.3. The constants are
-  `AudioTuning` in `src/lively/lively.Player.Web/AudioSpectrum.h`. Upstream's raw magnitudes are
-  not reproduced exactly.
+- **Frames:** each frame is one call `livelyAudioListener(array)` with 128 non-negative numbers,
+  rounded to 4 decimals, about 20 per second (one per 50 ms of audio, as upstream's loopback
+  buffers; with the 1024-frame latency they come 43 or 64 ms apart). Frames that arrive while the
+  stream is corked or a load runs are dropped. After 250 ms without a frame (the sink went idle)
+  the page gets one all-zero frame, so bars settle.
+- **Analysis:** this mirrors upstream's `NAudioVisualizerService`, so visualizers tuned on Windows
+  get the same numbers and react the same way. Upstream transforms the first 4800 floats of each
+  ~50 ms WASAPI buffer, interleaved stereo taken as one series, without a window. Here the newest
+  2048 frames are interleaved the same way (L0 R0 L1 R1 …; a mono capture repeats each sample, and
+  of more channels the first two count) and transformed unwindowed (4096-point FFT, the power of
+  two nearest 4800). A bin's magnitude is |X| · √4800 / 4096: upstream's 1/√N scaling, matched to
+  its 4800-point buffer so a tone gives the same number. Each magnitude is the mean of the last two
+  frames' (one after a pause), and value i is (m[i−1] + m[i]) / 4 (value 0 is m[0] / 4), upstream's
+  neighbour smoothing. Index 0 is the DC bin; as the interleaved series runs at twice the frame
+  rate, a bin is 23.4 Hz wide at 48 kHz (upstream's 20 Hz), so the array reaches about 3 kHz. The
+  values are not capped or normalised: a full-scale sine reaches about √4800 / 8 ≈ 8.7 at its
+  index and the next, and a wallpaper scales them itself as it does on Windows.
 - **Errors:** without a PipeWire server the page still loads, without audio data, and the player
   reports `audio: cannot start capture: <reason>` (`msg_console` category 1). A stream that fails
   later is reported as `audio: <reason>` and stays off until the next load. A player built without
@@ -780,9 +785,9 @@ and says so in its output.
 - Desktop icons and widgets are covered on KDE, as with `lively-player-mpv`.
 - No now-playing (`--wallpaper-system-nowplaying`) yet: the next Phase 4b part.
   `livelySystemInformation` is not planned.
-- Audio data: the values are shaped (above) and do not reproduce upstream's raw magnitudes.
-  Plasma may show an audio-recording indicator while a visualizer plays; whether it does was not
-  yet checked.
+- Audio data: the bins are 23.4 Hz wide rather than upstream's 20 Hz (a 4096-point transform
+  instead of 4800), so a tone lands at an index about 15 % lower than on Windows. Plasma may show
+  an audio-recording indicator while a visualizer plays; whether it does was not yet checked.
 - `mediump` precision: on Mesa/AMD, QtWebEngine's ANGLE uses the OpenGL ES backend and the driver
   runs `mediump` at 16-bit precision (`getShaderPrecisionFormat` reports 10 bits). Pages that rely
   on desktop Chrome treating `mediump` as `highp` can render wrongly; `highp` in the page's shader
