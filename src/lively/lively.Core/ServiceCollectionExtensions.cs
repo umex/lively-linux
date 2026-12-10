@@ -1,6 +1,7 @@
 using lively.Core.Desktop;
 using lively.Core.Display;
 using lively.Core.Display.Wayland;
+using lively.Core.NowPlaying;
 using lively.Core.Settings;
 using lively.Core.Wallpapers;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,9 +18,10 @@ namespace lively.Core
         /// <summary>
         /// Registers the core services as singletons: <see cref="CoreOptions"/>, <see cref="ISettingsService"/>,
         /// <see cref="IWallpaperLayoutStore"/>, <see cref="DesktopSession"/>, <see cref="IDisplayManager"/>,
-        /// <see cref="IDesktopBackend"/>, <see cref="IWallpaperPlayerFactory"/>, <see cref="IWallpaperService"/> and
-        /// <see cref="WallpaperPropertiesService"/>.
-        /// The display manager is not started; the host calls <see cref="IDisplayManager.Start"/>.
+        /// <see cref="IDesktopBackend"/>, <see cref="IWallpaperPlayerFactory"/>, <see cref="IWallpaperService"/>,
+        /// <see cref="WallpaperPropertiesService"/>, <see cref="NowPlayingService"/> and the importers.
+        /// The display manager is not started; the host calls <see cref="IDisplayManager.Start"/>, and the host starts
+        /// <see cref="NowPlayingService"/> on its bus connection.
         /// </summary>
         public static IServiceCollection AddLivelyCore(this IServiceCollection services, Action<CoreOptions>? configure = null)
         {
@@ -37,6 +39,8 @@ namespace lively.Core
             services.AddSingleton<IWallpaperService, WallpaperService>();
             // The LivelyProperties.json values of running wallpapers.
             services.AddSingleton<WallpaperPropertiesService>();
+            // The MPRIS track for wallpapers with --system-nowplaying.
+            services.AddSingleton(sp => new NowPlayingService(sp.GetRequiredService<IWallpaperService>()));
             // Video import into the library (needs ffmpeg/ffprobe on PATH at import time).
             services.AddSingleton(_ => new Library.VideoImporter(options.WallpapersDirectory));
             // HTML pages and website addresses.

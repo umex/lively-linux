@@ -21,7 +21,17 @@ public sealed class FakeWallpaperPlayer(LibraryModel model, DisplayMonitor scree
     public int? Pid => null;
     public int CloseCalls { get; private set; }
     public bool IsDisposed { get; private set; }
+    /// <summary>Messages sent to the player; lock it, or use <see cref="SentSnapshot"/>, when another thread sends.</summary>
     public List<IpcMessage> Sent { get; } = [];
+
+    /// <summary>A copy of <see cref="Sent"/>, safe while another thread sends.</summary>
+    public IpcMessage[] SentSnapshot()
+    {
+        lock (Sent)
+        {
+            return Sent.ToArray();
+        }
+    }
 
     public event EventHandler? Loaded;
     public event EventHandler? Exited;
@@ -58,11 +68,19 @@ public sealed class FakeWallpaperPlayer(LibraryModel model, DisplayMonitor scree
         }
     }
 
-    public void Pause() => Sent.Add(new LivelySuspendCmd());
-    public void Play() => Sent.Add(new LivelyResumeCmd());
-    public void SetVolume(int volume) => Sent.Add(new LivelyVolumeCmd { Volume = volume });
-    public void SetMute(bool mute) => Sent.Add(new LivelyVolumeCmd { Volume = mute ? 0 : 100 });
-    public void SendMessage(IpcMessage message) => Sent.Add(message);
+    public void Pause() => Add(new LivelySuspendCmd());
+    public void Play() => Add(new LivelyResumeCmd());
+    public void SetVolume(int volume) => Add(new LivelyVolumeCmd { Volume = volume });
+    public void SetMute(bool mute) => Add(new LivelyVolumeCmd { Volume = mute ? 0 : 100 });
+    public void SendMessage(IpcMessage message) => Add(message);
+
+    private void Add(IpcMessage message)
+    {
+        lock (Sent)
+        {
+            Sent.Add(message);
+        }
+    }
 
     public void Dispose() => IsDisposed = true;
 }

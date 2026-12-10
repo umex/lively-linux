@@ -5,16 +5,26 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!-- The D-Bus generator emits an internal Tmds.DBus.Protocol.DBusHandler in every project that has a handler;
+         lively.Core's is visible here through InternalsVisibleTo, and this project's own one is the one to use. -->
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.95.2" />
+    <PackageReference Include="Tmds.DBus.Generator" Version="0.95.2" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
     <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The fake MPRIS player of NowPlayingServiceTests. -->
+    <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.mpris.MediaPlayer2.Player.xml" Link="Fakes\org.mpris.MediaPlayer2.Player.xml" DBusGeneratorMode="Handler" Namespace="lively.Tests.Fakes.Mpris" Visibility="internal" />
   </ItemGroup>
 
   <ItemGroup>
