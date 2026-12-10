@@ -1,3 +1,4 @@
+using lively.Models;
 using lively.Models.Message;
 using Newtonsoft.Json;
 
@@ -54,6 +55,8 @@ public class IpcMessageSerializationTests
         new LivelyColorPicker { Name = "color", Value = "#FF0000" },
         new LivelyCheckbox { Name = "check", Value = true },
         new LivelyDropdownScaler { Name = "scaler", Value = 3 },
+        new LivelySystemNowPlaying { Info = new NowPlayingInfo { Title = "song", Genres = ["Rock"] } },
+        new LivelySystemNowPlaying(),
     ];
 
     [Theory]
@@ -87,6 +90,89 @@ public class IpcMessageSerializationTests
         Assert.False(byName.Success);
     }
 
+    private static NowPlayingInfo FullNowPlaying() => new()
+    {
+        AlbumArtist = "Various",
+        AlbumTitle = "Best Of",
+        AlbumTrackCount = 12,
+        Artist = "Band",
+        Genres = ["Rock", "Pop"],
+        PlaybackType = "Music",
+        Subtitle = "",
+        Thumbnail = "iVBORw0KGgo=",
+        Title = "Song",
+        TrackNumber = 3,
+    };
+
+    [Fact]
+    public void NowPlaying_WireFormat()
+    {
+        // Upstream NowPlayingModel field order, "Type" first.
+        Assert.Equal("{\"Type\":11,\"Info\":{\"AlbumArtist\":\"Various\",\"AlbumTitle\":\"Best Of\",\"AlbumTrackCount\":12,"
+            + "\"Artist\":\"Band\",\"Genres\":[\"Rock\",\"Pop\"],\"PlaybackType\":\"Music\",\"Subtitle\":\"\","
+            + "\"Thumbnail\":\"iVBORw0KGgo=\",\"Title\":\"Song\",\"TrackNumber\":3}}",
+            IpcMessageJson.Serialize(new LivelySystemNowPlaying { Info = FullNowPlaying() }));
+    }
+
+    [Fact]
+    public void NowPlaying_NothingPlaying_WritesInfoNull()
+    {
+        Assert.Equal("{\"Type\":11,\"Info\":null}", IpcMessageJson.Serialize(new LivelySystemNowPlaying()));
+
+        var back = Assert.IsType<LivelySystemNowPlaying>(IpcMessageJson.Deserialize("{\"Type\":11,\"Info\":null}"));
+        Assert.Null(back.Info);
+    }
+
+    [Fact]
+    public void NowPlaying_RoundTrip_KeepsFields()
+    {
+        var expected = FullNowPlaying();
+        var back = Assert.IsType<LivelySystemNowPlaying>(
+            IpcMessageJson.Deserialize(IpcMessageJson.Serialize(new LivelySystemNowPlaying { Info = expected })));
+
+        var info = back.Info;
+        Assert.NotNull(info);
+        Assert.Equal(expected.AlbumArtist, info.AlbumArtist);
+        Assert.Equal(expected.AlbumTitle, info.AlbumTitle);
+        Assert.Equal(expected.AlbumTrackCount, info.AlbumTrackCount);
+        Assert.Equal(expected.Artist, info.Artist);
+        // Replaced, not appended to the constructor's empty list: exactly two, not four.
+        Assert.Equal(["Rock", "Pop"], info.Genres);
+        Assert.Equal(expected.PlaybackType, info.PlaybackType);
+        Assert.Equal(expected.Subtitle, info.Subtitle);
+        Assert.Equal(expected.Thumbnail, info.Thumbnail);
+        Assert.Equal(expected.Title, info.Title);
+        Assert.Equal(expected.TrackNumber, info.TrackNumber);
+
+        // Reading into an object that already has genres replaces the list, it does not append.
+        var reused = FullNowPlaying();
+        JsonConvert.PopulateObject("{\"Genres\":[\"Jazz\",\"Blues\"]}", reused);
+        Assert.Equal(["Jazz", "Blues"], reused.Genres);
+    }
+
+    [Fact]
+    public void NowPlaying_ByEnumName_MissingFieldsDefault()
+    {
+        var msg = Assert.IsType<LivelySystemNowPlaying>(
+            IpcMessageJson.Deserialize("{\"Type\":\"lsp_nowplaying\",\"Info\":{\"Title\":\"x\"}}"));
+
+        Assert.NotNull(msg.Info);
+        Assert.Equal("x", msg.Info.Title);
+        Assert.Equal(0, msg.Info.AlbumTrackCount);
+        Assert.Equal(0, msg.Info.TrackNumber);
+        Assert.Empty(msg.Info.Genres);
+        Assert.Null(msg.Info.Artist);
+        Assert.Null(msg.Info.Thumbnail);
+    }
+
+    [Fact]
+    public void NowPlayingInfo_DefaultsToEmptyGenres()
+    {
+        Assert.Equal("{\"AlbumArtist\":null,\"AlbumTitle\":null,\"AlbumTrackCount\":0,\"Artist\":null,\"Genres\":[],"
+            + "\"PlaybackType\":null,\"Subtitle\":null,\"Thumbnail\":null,\"Title\":null,\"TrackNumber\":0}",
+            JsonConvert.SerializeObject(new NowPlayingInfo()));
+    }
+
     [Fact]
     public void Deserialize_AcceptsEnumName()
     {
@@ -106,7 +192,6 @@ public class IpcMessageSerializationTests
     [Theory]
     [InlineData("{\"Type\":0}")]
     [InlineData("{\"Type\":10}")]
-    [InlineData("{\"Type\":11,\"Title\":\"song\"}")]
     [InlineData("{\"Type\":999}")]
     [InlineData("{\"Type\":\"not_a_type\"}")]
     public void Deserialize_TypesWithoutClass_GiveNull(string json)

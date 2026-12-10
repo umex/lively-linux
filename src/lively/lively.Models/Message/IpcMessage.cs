@@ -97,6 +97,22 @@ namespace lively.Models.Message
 
     #endregion messages
 
+    #region system information (core → player)
+
+    /// <summary>
+    /// The track that is playing now. Upstream's Windows player read the media session itself; in lively-linux
+    /// the core sends this message to players whose wallpaper asked for <c>--system-nowplaying</c>.
+    /// <see cref="Info"/> is null when nothing plays, the JSON then contains <c>"Info":null</c>.
+    /// </summary>
+    [Serializable]
+    public class LivelySystemNowPlaying : IpcMessage
+    {
+        public NowPlayingInfo Info { get; set; }
+        public LivelySystemNowPlaying() : base(MessageType.lsp_nowplaying) { }
+    }
+
+    #endregion system information
+
     #region LivelyProperties.json controls (core → player)
 
     [Serializable]
