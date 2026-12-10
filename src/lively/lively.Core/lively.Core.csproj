@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <AdditionalFiles Include="..\lively.Ipc\dbus-xml\io.github.lively_linux.Core1.xml" Link="DBus\io.github.lively_linux.Core1.xml" DBusGeneratorMode="Handler" Namespace="lively.Core.DBus" Visibility="internal" />
+    <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.mpris.MediaPlayer2.Player.xml" Link="DBus\org.mpris.MediaPlayer2.Player.xml" DBusGeneratorMode="Proxy" Namespace="lively.Core.NowPlaying.Mpris" Visibility="internal" />
   </ItemGroup>
 
 </Project>
