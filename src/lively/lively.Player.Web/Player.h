@@ -88,6 +88,7 @@ private:
     void audioError(const QString &text);
     void callPage(const QString &key, QLatin1StringView function, const QJsonArray &args);
     void restoreProperties();
+    void sendNowPlaying();
     void load(PendingLoad kind);
     void retryLater(const QString &reason);
     void requestScreenshot(const Command &command);
@@ -136,7 +137,10 @@ private:
     bool m_audioStartTried = false;       // this load tried to start the capture; a failure waits for the next load
     bool m_audioStarted = false;
     bool m_audioUnavailableReported = false;
-    // Page calls made while suspended, by key ("prop:<name>", "playback"), sent in order on resume.
+    // Page calls made while suspended, by key ("prop:<name>", "playback", "nowplaying"), sent in order on resume.
     std::vector<std::pair<QString, QString>> m_held;
     QSet<QString> m_droppedKeys;  // logged once each
+    // Last lsp_nowplaying as the JSON text given to the page ("null" when nothing plays); empty: none received yet.
+    QString m_nowPlaying;
+    bool m_nowPlayingIgnoredLogged = false;
 };

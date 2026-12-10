@@ -350,6 +350,19 @@ void Player::handleCommand(const Command &command)
         }
         break;
     }
+    case MessageType::lsp_nowplaying: {
+        const QJsonValue info = command.fields.value("Info"_L1);
+        m_nowPlaying = info.isObject()
+            ? QString::fromUtf8(QJsonDocument(info.toObject()).toJson(QJsonDocument::Compact))
+            : u"null"_s;
+        if (!m_options.nowPlaying) {
+            if (!std::exchange(m_nowPlayingIgnoredLogged, true))
+                m_log.write(u"nowplaying: ignored, started without --wallpaper-system-nowplaying"_s);
+            break;
+        }
+        sendNowPlaying();
+        break;
+    }
     default:
         m_log.write(u"ignored "_s + name);
         break;
@@ -433,6 +446,12 @@ void Player::restoreProperties()
     m_log.write(u"properties: restored %1 from %2"_s.arg(calls.size()).arg(m_options.propertyPath));
 }
 
+void Player::sendNowPlaying()
+{
+    // One string argument, the JSON text (or "null"), which the page parses like upstream Lively's.
+    callPage(u"nowplaying"_s, "livelyCurrentTrack"_L1, {m_nowPlaying});
+}
+
 void Player::load(PendingLoad kind)
 {
     if (m_suspended) {
@@ -487,8 +506,13 @@ void Player::pageLoadingChanged(const QWebEngineLoadingInfo &info)
         m_contentLoaded = !info.isErrorPage();
         m_contentSince.start();
         // Before msg_wploaded, so the page has its saved values when the core counts it as loaded.
-        if (m_contentLoaded)
+        if (m_contentLoaded) {
             restoreProperties();
+            if (m_options.nowPlaying && !m_nowPlaying.isEmpty()) {
+                m_log.write(u"nowplaying: replayed after load"_s);
+                sendNowPlaying();
+            }
+        }
         if (m_surfaceShown)
             markReady();
         if (!m_screenshotTimer.isActive())
