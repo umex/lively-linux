@@ -1,7 +1,5 @@
 using lively.Models;
 using lively.Models.LivelyControls;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 
 namespace lively.Core.Wallpapers
 {
@@ -42,7 +40,8 @@ namespace lively.Core.Wallpapers
         /// The copy's path, creating it from the wallpaper's file when missing, or null when the wallpaper has no
         /// LivelyProperties.json. An existing copy is brought in line with the wallpaper's file
         /// (<see cref="LivelyPropertiesDocument.MergeValues"/>: new controls added, removed ones dropped, the user's
-        /// valid values kept) and rewritten only when that changes it; an unreadable copy is replaced.
+        /// valid values kept) and rewritten only when that changes its text; an unreadable copy is replaced. The copy
+        /// is always that merge's <see cref="LivelyPropertiesDocument.ToJson"/>, never the wallpaper's raw text.
         /// </summary>
         /// <exception cref="LivelyPropertyException">The wallpaper's file is not valid.</exception>
         /// <exception cref="IOException">The wallpaper's file cannot be read, or the copy cannot be written.</exception>
@@ -56,8 +55,7 @@ namespace lively.Core.Wallpapers
             }
             lock (FileLock)
             {
-                var originalText = File.ReadAllText(model.LivelyPropertyPath);
-                var original = LivelyPropertiesDocument.Parse(originalText);
+                var original = LivelyPropertiesDocument.Parse(File.ReadAllText(model.LivelyPropertyPath));
                 LivelyPropertiesDocument? copy;
                 string? copyText = null;
                 try
@@ -70,14 +68,10 @@ namespace lively.Core.Wallpapers
                     // Missing or unreadable: start again from the wallpaper's file.
                     copy = null;
                 }
-                if (copy == null)
-                {
-                    WriteText(copyPath, originalText);
-                    return copyPath;
-                }
-                var merged = LivelyPropertiesDocument.MergeValues(original, copy, WallpaperFolder(model)).ToJson();
-                // Compared as JSON values, so a copy that differs only in layout (or 75 against 75.0) is left alone.
-                if (!SameJson(merged, copyText!))
+                var merged = Merge(original, copy ?? original, model);
+                // The copy on disk is always the normalised merge text, because the player parses it strictly
+                // (upstream files may have trailing commas or comments); the merge is stable, so this rewrites at most once.
+                if (!string.Equals(merged, copyText, StringComparison.Ordinal))
                 {
                     WriteText(copyPath, merged);
                 }
@@ -85,7 +79,7 @@ namespace lively.Core.Wallpapers
             }
         }
 
-        /// <summary>Copies the wallpaper's file over the copy (restore defaults). Does nothing without a LivelyProperties.json path.</summary>
+        /// <summary>Writes the wallpaper's file, normalised, over the copy (restore defaults). Does nothing without a LivelyProperties.json path.</summary>
         /// <exception cref="LivelyPropertyException">The wallpaper's file is not valid.</exception>
         /// <exception cref="IOException">The wallpaper's file cannot be read, or the copy cannot be written.</exception>
         public void Reset(LibraryModel model, string displayId)
@@ -97,9 +91,8 @@ namespace lively.Core.Wallpapers
             }
             lock (FileLock)
             {
-                var originalText = File.ReadAllText(model.LivelyPropertyPath);
-                LivelyPropertiesDocument.Parse(originalText);
-                WriteText(copyPath, originalText);
+                var original = LivelyPropertiesDocument.Parse(File.ReadAllText(model.LivelyPropertyPath));
+                WriteText(copyPath, Merge(original, original, model));
             }
         }
 
@@ -125,35 +118,16 @@ namespace lively.Core.Wallpapers
             }
         }
 
+        /// <summary>
+        /// The text of a copy: <paramref name="copy"/>'s values on <paramref name="original"/>'s controls, normalised.
+        /// Merging the original with itself gives a fresh copy in the same form (validated values, e.g. a slider's 50
+        /// written as 50.0), so the next merge leaves its text unchanged.
+        /// </summary>
+        private static string Merge(LivelyPropertiesDocument original, LivelyPropertiesDocument copy, LibraryModel model) =>
+            LivelyPropertiesDocument.MergeValues(original, copy, WallpaperFolder(model)).ToJson();
+
         /// <summary>The folder the wallpaper's folderDropdown paths are relative to.</summary>
         private static string WallpaperFolder(LibraryModel model) => Path.GetDirectoryName(model.LivelyPropertyPath)!;
-
-        private static bool SameJson(string a, string b) => SameJson(ParseToken(a), ParseToken(b));
-
-        /// <summary>Equal JSON with properties in the same order; numbers compare by value (a slider's 75 equals 75.0).</summary>
-        private static bool SameJson(JToken a, JToken b)
-        {
-            switch (a)
-            {
-                case JValue va when b is JValue vb:
-                    return IsNumber(va) && IsNumber(vb) ? (double)va == (double)vb : JToken.DeepEquals(va, vb);
-                case JObject oa when b is JObject ob:
-                    return oa.Count == ob.Count
-                        && oa.Properties().Zip(ob.Properties()).All(p => p.First.Name == p.Second.Name && SameJson(p.First.Value, p.Second.Value));
-                case JArray aa when b is JArray ab:
-                    return aa.Count == ab.Count && aa.Zip(ab).All(p => SameJson(p.First, p.Second));
-                default:
-                    return false;
-            }
-        }
-
-        private static bool IsNumber(JValue value) => value.Type is JTokenType.Integer or JTokenType.Float;
-
-        private static JToken ParseToken(string json)
-        {
-            using var reader = new JsonTextReader(new StringReader(json)) { DateParseHandling = DateParseHandling.None };
-            return JToken.ReadFrom(reader);
-        }
 
         private static string Segment(string name)
         {
