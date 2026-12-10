@@ -43,8 +43,12 @@ namespace lively.Daemon
             LogSetup.Configure("daemon.log", console: true);
             try
             {
-                // No args: the command-line configuration provider rejects switches without a value.
-                var builder = Host.CreateApplicationBuilder();
+                // Empty builder: the daemon reads no configuration, and the default appsettings sources would watch
+                // the working directory (often / or ~) recursively. Its content root is the application folder.
+                var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings
+                {
+                    ContentRootPath = AppContext.BaseDirectory,
+                });
                 builder.Logging.ClearProviders();
                 builder.Logging.AddNLog();
                 builder.Services.Configure<ConsoleLifetimeOptions>(o => o.SuppressStatusMessages = true);
