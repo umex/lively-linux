@@ -2,6 +2,7 @@ using lively.Common;
 using lively.Core.DBus;
 using lively.Core.Display;
 using lively.Core.Library;
+using lively.Core.NowPlaying;
 using lively.Core.Settings;
 using lively.Core.Wallpapers;
 using lively.Models;
@@ -12,7 +13,8 @@ namespace lively.Daemon
 {
     /// <summary>
     /// Connects to the session bus, publishes the core as <see cref="Constants.DBus.DaemonBusName"/>,
-    /// starts display watching and restores the saved wallpapers. Stopping closes every player.
+    /// starts display watching and the now-playing service, and restores the saved wallpapers. Stopping closes every
+    /// player.
     /// Keeps the login autostart entry in line with <see cref="SettingsModel.Startup"/>.
     /// </summary>
     public sealed class DaemonService : IHostedService
@@ -28,6 +30,7 @@ namespace lively.Daemon
         private readonly VideoImporter importer;
         private readonly WebImporter webImporter;
         private readonly WallpaperPropertiesService propertiesService;
+        private readonly NowPlayingService nowPlaying;
         private readonly CancellationTokenSource stopping = new();
         private DBusConnection? connection;
         private CoreDBusServer? server;
@@ -38,7 +41,7 @@ namespace lively.Daemon
 
         public DaemonService(DaemonOptions options, DaemonExitCode exitCode, IHostApplicationLifetime lifetime,
             IWallpaperService wallpaperService, IDisplayManager displayManager, ISettingsService settingsService, VideoImporter importer,
-            WebImporter webImporter, WallpaperPropertiesService propertiesService)
+            WebImporter webImporter, WallpaperPropertiesService propertiesService, NowPlayingService nowPlaying)
         {
             this.options = options;
             this.exitCode = exitCode;
@@ -49,6 +52,7 @@ namespace lively.Daemon
             this.importer = importer;
             this.webImporter = webImporter;
             this.propertiesService = propertiesService;
+            this.nowPlaying = nowPlaying;
         }
 
         public async Task StartAsync(CancellationToken cancellationToken)
@@ -77,6 +81,16 @@ namespace lively.Daemon
                 server = null;
                 Fail(DaemonExitCode.AlreadyRunning, $"lively-daemon is already running ({Constants.DBus.DaemonBusName} is owned).");
                 return;
+            }
+
+            try
+            {
+                await nowPlaying.StartAsync(connection).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                // Wallpapers just get no now-playing track.
+                Logger.Error("Starting the now-playing service failed: " + e);
             }
 
             settingsService.SettingsChanged += OnSettingsChanged;
@@ -118,6 +132,14 @@ namespace lively.Daemon
             catch (Exception e)
             {
                 Logger.Error("Closing the wallpapers failed: " + e);
+            }
+            try
+            {
+                await nowPlaying.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                Logger.Error("Stopping the now-playing service failed: " + e);
             }
             await server.DisposeAsync().ConfigureAwait(false);
             connection?.Dispose();

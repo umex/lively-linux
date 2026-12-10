@@ -370,7 +370,8 @@ public sealed class WallpaperServiceTests : IDisposable
     [Fact]
     public async Task AddLivelyCore_WithFakeDisplays_ResolvesEverything()
     {
-        using var provider = new ServiceCollection()
+        // Async disposal: NowPlayingService is only IAsyncDisposable.
+        await using var provider = new ServiceCollection()
             .AddLivelyCore(o =>
             {
                 o.SettingsPath = tmp.Combine("config", "Settings.json");
@@ -389,6 +390,9 @@ public sealed class WallpaperServiceTests : IDisposable
         Assert.IsType<WallpaperPlayerFactory>(provider.GetRequiredService<IWallpaperPlayerFactory>());
         Assert.Equal(tmp.Combine("library", "wallpapers"), provider.GetRequiredService<Core.Library.WebImporter>().WallpapersDirectory);
         Assert.Same(provider.GetRequiredService<WallpaperPropertiesService>(), provider.GetRequiredService<WallpaperPropertiesService>());
+        var nowPlaying = provider.GetRequiredService<Core.NowPlaying.NowPlayingService>();
+        Assert.Same(nowPlaying, provider.GetRequiredService<Core.NowPlaying.NowPlayingService>());
+        Assert.False(nowPlaying.IsWatching);
         // Fake displays never use a real backend, whatever the session.
         var backend = Assert.IsType<NullDesktopBackend>(provider.GetRequiredService<IDesktopBackend>());
         Assert.False(backend.CanPlaceWallpapers);
