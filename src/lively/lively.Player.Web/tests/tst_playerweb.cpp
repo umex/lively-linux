@@ -102,6 +102,7 @@ private slots:
     void pageCall_escapesQuotesAndNewlines();
     void pageCall_stringVsNumberVsNull();
     void pageCall_rejectsBadName();
+    void pageCall_stringArgumentIsOneQuotedString();
 
     void topLevelKeys_keepsFileOrder_ignoresNestedAndEscapedKeys();
 
@@ -127,6 +128,8 @@ private slots:
     void options_audioBareIsTrue();
     void options_audioFalse();
     void options_audioBadValueIsFalse();
+    void options_nowPlayingBareIsTrue();
+    void options_nowPlayingFalse();
 
     void fft_matchesNaiveDft();
     void spectrum_silenceIsZero();
@@ -187,6 +190,18 @@ void TestPlayerWeb::pageCall_stringVsNumberVsNull()
     QCOMPARE(pageCall("f"_L1, {true, 1.5, QJsonObject{{u"a"_s, 1}}}),
              u"(function(){if(typeof f==='function')f(true,1.5,{\"a\":1});})()"_s);
     QCOMPARE(pageCall("_f$1"_L1, {}), u"(function(){if(typeof _f$1==='function')_f$1();})()"_s);
+}
+
+void TestPlayerWeb::pageCall_stringArgumentIsOneQuotedString()
+{
+    // livelyCurrentTrack gets the JSON text as one string, which the page parses itself.
+    const QString json = u"{\"Title\":\"a \\\"b\\\"\"}"_s;
+    QCOMPARE(json, uR"({"Title":"a \"b\""})"_s);
+    const QString call = uR"(livelyCurrentTrack("{\"Title\":\"a \\\"b\\\"\"}"))"_s;
+    QCOMPARE(pageCall("livelyCurrentTrack"_L1, {json}),
+             u"(function(){if(typeof livelyCurrentTrack==='function')"_s + call + u";})()"_s);
+    QCOMPARE(pageCall("livelyCurrentTrack"_L1, {u"null"_s}),
+             u"(function(){if(typeof livelyCurrentTrack==='function')livelyCurrentTrack(\"null\");})()"_s);
 }
 
 void TestPlayerWeb::pageCall_rejectsBadName()
@@ -478,6 +493,33 @@ void TestPlayerWeb::options_audioBadValueIsFalse()
     QVERIFY(!o.audio);
     QCOMPARE(o.warnings.size(), 1);
     QVERIFY2(o.warnings.first().contains(u"--wallpaper-audio \"yes\""_s), qPrintable(o.warnings.first()));
+}
+
+void TestPlayerWeb::options_nowPlayingBareIsTrue()
+{
+    QVERIFY(!parseWith({}).nowPlaying);
+
+    // Last, and followed by another option, which still applies.
+    Options o = parseWith({u"--wallpaper-system-nowplaying"_s});
+    QVERIFY(o.error.isEmpty());
+    QVERIFY(o.nowPlaying);
+    o = parseWith({u"--wallpaper-system-nowplaying"_s, u"--wallpaper-volume"_s, u"40"_s});
+    QVERIFY(o.nowPlaying);
+    QCOMPARE(o.volume, 40);
+    QVERIFY(o.warnings.isEmpty());
+
+    QVERIFY(parseWith({u"--wallpaper-system-nowplaying"_s, u"true"_s}).nowPlaying);
+    QVERIFY(parseWith({u"--wallpaper-system-nowplaying"_s, u"TRUE"_s}).nowPlaying);
+    QVERIFY(parseWith({u"--wallpaper-system-nowplaying"_s, u"1"_s}).nowPlaying);
+}
+
+void TestPlayerWeb::options_nowPlayingFalse()
+{
+    for (const QString &value : {u"false"_s, u"False"_s, u"0"_s}) {
+        const Options o = parseWith({u"--wallpaper-system-nowplaying"_s, value});
+        QVERIFY2(!o.nowPlaying, qPrintable(value));
+        QVERIFY(o.warnings.isEmpty());
+    }
 }
 
 void TestPlayerWeb::fft_matchesNaiveDft()

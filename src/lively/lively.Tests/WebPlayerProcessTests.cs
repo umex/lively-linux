@@ -212,9 +212,10 @@ public sealed class WebPlayerProcessTests : IDisposable
     /// <summary>The console text of a livelyPropertyListener call of the properties fixture page.</summary>
     private static string Prop(string nameAndValue) => "prop " + nameAndValue + " (";
 
-    private (ProcessWallpaperPlayer Player, string Copy) CreatePropertiesPlayer(DisplayMonitor display)
+    private (ProcessWallpaperPlayer Player, string Copy) CreatePropertiesPlayer(DisplayMonitor display,
+        string arguments = "--pause-event true")
     {
-        var model = LibraryScanner.ScanFolder(WallpaperFixture.CreateLivelyProperties(tmp, "props", "Props", arguments: "--pause-event true"))!;
+        var model = LibraryScanner.ScanFolder(WallpaperFixture.CreateLivelyProperties(tmp, "props", "Props", arguments: arguments))!;
         var player = Create(model, display);
         var args = player.Launch.Arguments.ToList();
         Assert.Equal("true", args[args.IndexOf("--wallpaper-pause-event") + 1]);
@@ -287,6 +288,89 @@ public sealed class WebPlayerProcessTests : IDisposable
             player.Play();
             console.WaitFor(Prop("speed=20"));
             console.WaitFor("playback {\"IsPaused\":false}");
+        }
+        finally
+        {
+            player.Terminate();
+        }
+        AssertHomeUntouched();
+    }
+
+    /// <summary>Console lines of livelyCurrentTrack calls of the properties fixture page with a track titled <paramref name="title"/>.</summary>
+    private static int TrackLines(ConsoleRecorder console, string title) =>
+        console.Messages.Count(m => m.Contains("track {", StringComparison.Ordinal)
+            && m.Contains("\"Title\":\"" + title + "\"", StringComparison.Ordinal));
+
+    [WebPlayerFact]
+    public async Task CurrentTrack_IsPassedAsJsonStringAndReplayedOnResume()
+    {
+        var display = FirstDisplay();
+        var log = LogPath(display);
+        var (player, _) = CreatePropertiesPlayer(display, "--system-nowplaying --pause-event true");
+        using var __ = player;
+        Assert.Contains("--wallpaper-system-nowplaying", player.Launch.Arguments);
+        var console = new ConsoleRecorder(player);
+        try
+        {
+            await player.ShowAsync();
+            console.WaitFor(Prop("speed=50"));
+            console.WaitFor(WallpaperFixture.WebPageReadyMessage);
+
+            // The page gets one string, the compact JSON of Info (keys sorted by the player, so only fields are checked).
+            player.SendMessage(new LivelySystemNowPlaying
+            {
+                Info = new NowPlayingInfo { Title = "Song", Artist = "Band", PlaybackType = "Music", Subtitle = "" },
+            });
+            console.WaitFor(m => m.Any(x => x.Contains("track {", StringComparison.Ordinal)
+                    && x.Contains("\"Title\":\"Song\"", StringComparison.Ordinal) && x.Contains("\"Artist\":\"Band\"", StringComparison.Ordinal)),
+                "a livelyCurrentTrack call with the track.");
+            player.SendMessage(new LivelySystemNowPlaying());
+            console.WaitFor("track null");
+
+            // Held while suspended, sent on resume.
+            player.Pause();
+            console.WaitFor("playback {\"IsPaused\":true}");
+            player.SendMessage(new LivelySystemNowPlaying { Info = new NowPlayingInfo { Title = "Later", Artist = "Band" } });
+            Wait.Until(() => ReadLog(log).Contains("page call held: nowplaying", StringComparison.Ordinal), "the call was held. Log: " + ReadLog(log));
+            await Task.Delay(300);
+            Assert.Equal(0, TrackLines(console, "Later"));
+            player.Play();
+            console.WaitFor(m => TrackLines(console, "Later") == 1, "the held livelyCurrentTrack call after resume.");
+
+            // A new page gets the last track again. The reload logs ten page lines (eight properties, the track,
+            // the first frame); let the player's page console limit (a burst of 20 refilling at 5/s) recover first.
+            await Task.Delay(TimeSpan.FromSeconds(3));
+            player.SendMessage(new LivelyReloadCmd());
+            console.WaitFor(m => TrackLines(console, "Later") == 2, "the livelyCurrentTrack call replayed after the reload.");
+            Wait.Until(() => ReadLog(log).Contains("nowplaying: replayed after load", StringComparison.Ordinal), "the replay was logged. Log: " + ReadLog(log));
+            Assert.False(player.IsExited, "still running; log: " + ReadLog(log));
+        }
+        finally
+        {
+            player.Terminate();
+        }
+        AssertHomeUntouched();
+    }
+
+    [WebPlayerFact]
+    public async Task CurrentTrack_WithoutTheOption_IsIgnored()
+    {
+        var display = FirstDisplay();
+        var log = LogPath(display);
+        var (player, _) = CreatePropertiesPlayer(display);
+        using var __ = player;
+        Assert.DoesNotContain("--wallpaper-system-nowplaying", player.Launch.Arguments);
+        var console = new ConsoleRecorder(player);
+        try
+        {
+            await player.ShowAsync();
+            console.WaitFor(Prop("speed=50"));
+            console.WaitFor(WallpaperFixture.WebPageReadyMessage);
+
+            player.SendMessage(new LivelySystemNowPlaying { Info = new NowPlayingInfo { Title = "Song", Artist = "Band" } });
+            Wait.Until(() => ReadLog(log).Contains("nowplaying: ignored", StringComparison.Ordinal), "the message was ignored. Log: " + ReadLog(log));
+            await Task.Delay(300);
+            Assert.DoesNotContain(console.Messages, m => m.Contains("track ", StringComparison.Ordinal));
         }
         finally
         {

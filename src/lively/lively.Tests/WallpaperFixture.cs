@@ -75,8 +75,9 @@ public static class WallpaperFixture
     /// Writes a web wallpaper with <see cref="LivelyPropertiesSample"/> (LivelyInfo.json with
     /// <paramref name="arguments"/>, LivelyProperties.json, images/one.jpg, images/two.png, images/skip.txt,
     /// index.html) and returns its path. The page logs <c>prop &lt;name&gt;=&lt;JSON value&gt;</c> for each
-    /// livelyPropertyListener call, <c>playback &lt;data&gt;</c> for each livelyWallpaperPlaybackChanged call and
-    /// <see cref="WebPageReadyMessage"/> once after its first frame.
+    /// livelyPropertyListener call, <c>playback &lt;data&gt;</c> for each livelyWallpaperPlaybackChanged call,
+    /// <c>track &lt;data&gt;</c> for each livelyCurrentTrack call and <see cref="WebPageReadyMessage"/> once after its
+    /// first frame.
     /// </summary>
     public static string CreateLivelyProperties(TempDirectory root, string folderName, string title, string? arguments = null,
         WallpaperType type = WallpaperType.web)
@@ -170,6 +171,7 @@ public static class WallpaperFixture
         <script>
         function livelyPropertyListener(n, v) { console.log('prop ' + n + '=' + JSON.stringify(v)); }
         function livelyWallpaperPlaybackChanged(d) { console.log('playback ' + d); }
+        function livelyCurrentTrack(d) { console.log('track ' + d); }
         let logged = false;
         function frame() {
           if (!logged) {

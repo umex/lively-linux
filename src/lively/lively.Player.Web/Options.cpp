@@ -75,6 +75,8 @@ Options Options::parse(const QStringList &args)
             o.pauseEvent = parseBool(arg, value(), o.warnings);
         } else if (arg == u"--wallpaper-audio"_s) {
             o.audio = parseBool(arg, value(), o.warnings);
+        } else if (arg == u"--wallpaper-system-nowplaying"_s) {
+            o.nowPlaying = parseBool(arg, value(), o.warnings);
         } else if (arg == u"--web-log"_s) {
             o.logPath = value();
         } else if (arg == u"--web-profile"_s) {
