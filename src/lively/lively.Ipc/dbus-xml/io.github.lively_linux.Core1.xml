@@ -4,7 +4,8 @@
   <!--
     Core of lively-linux, owned by lively-daemon as io.github.lively_linux.Daemon
     at /io/github/lively_linux/Core. Errors: io.github.lively_linux.Error.{WallpaperNotFound,
-    DisplayNotFound, PlayerFailed, InvalidSettings, ImportFailed, NoProperties, InvalidProperty, Failed}. See docs/ipc.md.
+    DisplayNotFound, PlayerFailed, InvalidSettings, ImportFailed, NoProperties, InvalidProperty, NotSupported,
+    Failed}. See docs/ipc.md.
   -->
   <interface name="io.github.lively_linux.Core1">
     <!-- (id, description, (x, y, width, height), scale, primary) -->

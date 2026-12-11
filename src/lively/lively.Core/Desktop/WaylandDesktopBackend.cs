@@ -23,8 +23,21 @@ namespace lively.Core.Desktop
         /// <summary>True when the compositor advertises <c>zwlr_layer_shell_v1</c> (KDE Plasma, wlroots compositors; not GNOME).</summary>
         public bool CanPlaceWallpapers => hasLayerShell;
 
+        /// <summary>
+        /// <c>--wallpaper-output &lt;id&gt;</c> for a display; for a <see cref="SpanDisplay"/>
+        /// <c>--wallpaper-span &lt;id&gt;,&lt;id&gt;,…</c> with every spanned output instead.
+        /// </summary>
         public IReadOnlyList<string> GetPlayerArguments(DisplayMonitor display)
         {
+            if (display is SpanDisplay span)
+            {
+                return
+                [
+                    "--wallpaper-backend", "wayland",
+                    "--wallpaper-span", string.Join(",", span.Displays.Select(d => d.Id)),
+                    "--wallpaper-desktop", DesktopName(Session.Environment),
+                ];
+            }
             return
             [
                 "--wallpaper-backend", "wayland",

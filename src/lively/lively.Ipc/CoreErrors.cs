@@ -35,6 +35,9 @@ namespace lively.Ipc
         /// </summary>
         public const string InvalidProperty = Constants.DBus.ErrorPrefix + "InvalidProperty";
 
+        /// <summary>SetWallpaper on span with a wallpaper that is not a web wallpaper (web, webaudio, url).</summary>
+        public const string NotSupported = Constants.DBus.ErrorPrefix + "NotSupported";
+
         /// <summary>Anything else, for example a call that arrives while the daemon shuts down.</summary>
         public const string Failed = Constants.DBus.ErrorPrefix + "Failed";
     }

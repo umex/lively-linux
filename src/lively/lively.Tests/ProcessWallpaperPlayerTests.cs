@@ -420,6 +420,44 @@ public class ProcessWallpaperPlayerTests
         Assert.DoesNotContain("--wallpaper-audio", args);
     }
 
+    [Theory]
+    [InlineData(WallpaperType.web)]
+    [InlineData(WallpaperType.webaudio)]
+    [InlineData(WallpaperType.url)]
+    public void Factory_WebOnSpan_PlacesThePlayerOnEveryOutput(WallpaperType type)
+    {
+        using var tmp = new TempDirectory();
+        var span = SpanDisplay.From(SpanDisplayTests.ThreeDisplays());
+
+        var args = WebPlayerArguments(tmp, WebModel(tmp, type), span);
+
+        Assert.Equal("span", args[args.IndexOf("--wallpaper-display") + 1]);
+        Assert.Equal("7040x1440", args[args.IndexOf("--wallpaper-geometry") + 1]);
+        Assert.Equal("DP-1,DP-3,DP-2", args[args.IndexOf("--wallpaper-span") + 1]);
+        Assert.DoesNotContain("--wallpaper-output", args);
+        Assert.Equal(tmp.Combine("logs", "player-web-span.log"), args[args.IndexOf("--web-log") + 1]);
+        Assert.Equal(tmp.Combine("WebEngine", "span"), args[args.IndexOf("--web-profile") + 1]);
+    }
+
+    [Theory]
+    [InlineData(WallpaperType.video)]
+    [InlineData(WallpaperType.gif)]
+    [InlineData(WallpaperType.picture)]
+    public void Factory_OtherTypesOnSpan_AreNotSupported(WallpaperType type)
+    {
+        using var tmp = new TempDirectory();
+        var factory = new WallpaperPlayerFactory(StubPlayerOptions(tmp), WaylandBackend());
+        var model = Core.Library.LibraryScanner.ScanFolder(WallpaperFixture.Create(tmp, "clip", "Clip", type))!;
+        Assert.False(WallpaperPlayerFactory.CanSpan(type));
+
+        var e = Assert.Throws<WallpaperNotSupportedException>(
+            () => factory.Create(model, SpanDisplay.From(SpanDisplayTests.ThreeDisplays()), new PlaybackState(0, false)));
+
+        Assert.Equal($"Only web wallpapers (web, webaudio, url) can span all displays; \"Clip\" is a {type} wallpaper.", e.Message);
+        // On a single display the same wallpaper is fine.
+        using var player = factory.Create(model, DummyPlayer.Display("DP-2"), new PlaybackState(0, false));
+    }
+
     [Fact]
     public void Factory_MissingWebPlayer_SaysHowToBuildIt()
     {
@@ -486,22 +524,34 @@ public class ProcessWallpaperPlayerTests
         return new LibraryModel(new LivelyInfoModel { Title = "Page", Type = type, FileName = "index.html", Arguments = arguments }, dir);
     }
 
-    /// <summary>The web player's arguments (without the executable) for a wallpaper on a Wayland session.</summary>
-    private static List<string> WebPlayerArguments(TempDirectory tmp, LibraryModel model)
+    /// <summary>
+    /// The web player's arguments (without the executable) for a wallpaper on a Wayland session, on DP-2 unless
+    /// <paramref name="display"/> is given.
+    /// </summary>
+    private static List<string> WebPlayerArguments(TempDirectory tmp, LibraryModel model, DisplayMonitor? display = null)
     {
-        // A stand-in for the player: the resolver accepts <name>.dll, and the factory only builds the launch.
+        using var player = Assert.IsType<ProcessWallpaperPlayer>(
+            new WallpaperPlayerFactory(StubPlayerOptions(tmp), WaylandBackend()).Create(model, display ?? DummyPlayer.Display("DP-2"), new PlaybackState(0, false)));
+        return player.Launch.Arguments.SkipWhile(a => !a.StartsWith("--", StringComparison.Ordinal)).ToList();
+    }
+
+    /// <summary>
+    /// Options with logs, web profiles and property copies under <paramref name="tmp"/> and stand-ins for the web and
+    /// mpv players: the resolver accepts &lt;name&gt;.dll, and the factory only builds the launch.
+    /// </summary>
+    private static CoreOptions StubPlayerOptions(TempDirectory tmp)
+    {
         var players = tmp.CreateDirectory("players");
         File.WriteAllText(Path.Combine(players, WallpaperPlayerFactory.WebPlayerName + ".dll"), "");
-        var options = new CoreOptions
+        File.WriteAllText(Path.Combine(players, WallpaperPlayerFactory.MpvPlayerName + ".dll"), "");
+        File.WriteAllText(Path.Combine(players, WallpaperPlayerFactory.DummyPlayerName + ".dll"), "");
+        return new CoreOptions
         {
             PlayerLogDirectory = tmp.Combine("logs"),
             WebProfileDirectory = tmp.Combine("WebEngine"),
             WallpaperDataDirectory = tmp.Combine("wpdata"),
             PlayerDirectory = players,
         };
-        using var player = Assert.IsType<ProcessWallpaperPlayer>(
-            new WallpaperPlayerFactory(options, WaylandBackend()).Create(model, DummyPlayer.Display("DP-2"), new PlaybackState(0, false)));
-        return player.Launch.Arguments.SkipWhile(a => !a.StartsWith("--", StringComparison.Ordinal)).ToList();
     }
 
     private static WaylandDesktopBackend WaylandBackend() =>

@@ -28,6 +28,13 @@ public class LivelyArgumentsTests
     }
 
     [Fact]
+    public void Span_IsReserved()
+    {
+        Assert.Equal(["--wallpaper-audio"], LivelyArguments.ToPlayerArguments("--span x --audio"));
+        Assert.Equal(["--wallpaper-audio"], LivelyArguments.ToPlayerArguments("--audio --wallpaper-span DP-1,DP-2"));
+    }
+
+    [Fact]
     public void StrayValue_IsDropped()
     {
         Assert.Equal(["--wallpaper-audio"], LivelyArguments.ToPlayerArguments("stray --audio"));

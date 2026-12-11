@@ -7,6 +7,9 @@ namespace lively.Models
     /// </summary>
     public class DisplayMonitor : IEquatable<DisplayMonitor>
     {
+        /// <summary>Id of the pseudo display that spans one wallpaper across all displays (<see cref="SpanDisplay"/>).</summary>
+        public const string SpanId = "span";
+
         /// <summary>Stable output name, for example "DP-1" or "HDMI-A-1".</summary>
         public string Id { get; set; }
         /// <summary>Human readable description from the compositor, may be empty.</summary>
@@ -30,6 +33,10 @@ namespace lively.Models
         {
             get
             {
+                if (Id == SpanId)
+                {
+                    return $"All displays (span, {Width}x{Height})";
+                }
                 var detail = ((Make ?? string.Empty) + " " + (Model ?? string.Empty)).Trim();
                 return detail.Length > 0
                     ? $"{Id} - {detail} ({Width}x{Height})"
@@ -38,11 +45,13 @@ namespace lively.Models
         }
 
         /// <summary>
-        /// True when every property matches, unlike <see cref="Equals(DisplayMonitor)"/> which compares the id only.
+        /// True when every property matches and both are of the same type, unlike <see cref="Equals(DisplayMonitor)"/>
+        /// which compares the id only.
         /// </summary>
-        public bool IsIdenticalTo(DisplayMonitor other)
+        public virtual bool IsIdenticalTo(DisplayMonitor other)
         {
             return other != null
+                && other.GetType() == GetType()
                 && Id == other.Id
                 && Description == other.Description
                 && Make == other.Make
