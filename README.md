@@ -26,7 +26,8 @@ Importing videos, HTML pages and website addresses, <br>
 pause / resume and restoring the wallpapers at login work. <br>
 Lively web wallpapers with a `LivelyProperties.json` can be customised, <br>
 audio visualizers get audio data through PipeWire, <br>
-and wallpapers that ask for it get the playing track from MPRIS players.
+wallpapers that ask for it get the playing track from MPRIS players, <br>
+and a web wallpaper can span all displays.
 
 See the **[Revival Plan]** for the roadmap.
 
