@@ -9,6 +9,7 @@ using lively.Models;
 using lively.Models.Message;
 using lively.Tests.Fakes;
 using Microsoft.Extensions.DependencyInjection;
+using WallpaperType = lively.Common.WallpaperType;
 
 namespace lively.Tests;
 
@@ -260,6 +261,224 @@ public sealed class WallpaperServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task SetSpan_ClosesPerDisplayWallpapersAndForgetsThem()
+    {
+        var store = new MemoryLayoutStore();
+        var service = CreateService(store);
+        var web = WallpaperFixture.Create(tmp, "web", "Web", WallpaperType.web);
+        await service.SetWallpaperAsync(Model(rain), Display("DP-1"));
+        await service.SetWallpaperAsync(Model(waves), Display("DP-2"));
+
+        // Only the id counts: the service spans the displays connected now.
+        await service.SetWallpaperAsync(Model(web), new DisplayMonitor { Id = DisplayMonitor.SpanId });
+
+        var player = Assert.Single(service.Wallpapers);
+        var span = Assert.IsType<SpanDisplay>(player.Screen);
+        Assert.Equal((DisplayMonitor.SpanId, 0, 0, 3840, 1080), (span.Id, span.X, span.Y, span.Width, span.Height));
+        Assert.Equal(["DP-1", "DP-2"], span.Displays.Select(x => x.Id));
+        Assert.Equal([(DisplayMonitor.SpanId, web)], Running(service));
+        Assert.Equal([(DisplayMonitor.SpanId, web)], store.Stored);
+        Assert.Equal([("DP-1", (string?)rain), ("DP-2", waves), ("DP-1", null), ("DP-2", null), (DisplayMonitor.SpanId, web)], changed);
+        Assert.All(factory.Created.Take(2), p => Assert.Equal((1, true), (p.CloseCalls, p.IsDisposed)));
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public async Task SetSpan_ReplacesTheSpanWallpaper()
+    {
+        var store = new MemoryLayoutStore();
+        var service = CreateService(store);
+        var web = WallpaperFixture.Create(tmp, "web", "Web", WallpaperType.web);
+        var url = WallpaperFixture.Create(tmp, "url", "Url", WallpaperType.url);
+        await service.SetWallpaperAsync(Model(web), SpanDisplay.From(displays.Displays));
+
+        await service.SetWallpaperAsync(Model(url), SpanDisplay.From(displays.Displays));
+
+        Assert.Equal([(DisplayMonitor.SpanId, url)], Running(service));
+        Assert.Equal([(DisplayMonitor.SpanId, url)], store.Stored);
+        Assert.Equal([(DisplayMonitor.SpanId, (string?)web), (DisplayMonitor.SpanId, url)], changed);
+        Assert.True(factory.Created[0].IsDisposed);
+    }
+
+    [Fact]
+    public async Task SetPerDisplay_ClosesSpan()
+    {
+        var store = new MemoryLayoutStore();
+        var service = CreateService(store);
+        var web = WallpaperFixture.Create(tmp, "web", "Web", WallpaperType.web);
+        await service.SetWallpaperAsync(Model(web), SpanDisplay.From(displays.Displays));
+
+        await service.SetWallpaperAsync(Model(rain), Display("DP-1"));
+
+        Assert.Equal([("DP-1", rain)], Running(service));
+        Assert.Equal([("DP-1", rain)], store.Stored);
+        Assert.Equal([(DisplayMonitor.SpanId, (string?)web), (DisplayMonitor.SpanId, null), ("DP-1", rain)], changed);
+        Assert.True(factory.Created[0].IsDisposed);
+    }
+
+    [Fact]
+    public async Task SetSpan_Failure_ForgetsThePerDisplayWallpapersAndReports()
+    {
+        var store = new MemoryLayoutStore();
+        var service = CreateService(store);
+        var web = WallpaperFixture.Create(tmp, "web", "Web", WallpaperType.web);
+        await service.SetWallpaperAsync(Model(rain), Display("DP-1"));
+        factory.Configure = p => p.OnShow = _ => throw new WallpaperPlayerException("boom");
+
+        await Assert.ThrowsAsync<WallpaperPlayerException>(() => service.SetWallpaperAsync(Model(web), SpanDisplay.From(displays.Displays)));
+
+        Assert.Empty(service.Wallpapers);
+        Assert.Empty(store.Stored);
+        Assert.Equal([("DP-1", (string?)rain), ("DP-1", null)], changed);
+        Assert.Equal(DisplayMonitor.SpanId, Assert.Single(errors).Display);
+    }
+
+    [Fact]
+    public async Task SetSpan_NonWeb_IsRefusedBeforeClosingAnything()
+    {
+        var store = new MemoryLayoutStore();
+        var service = CreateService(store);
+        await service.SetWallpaperAsync(Model(rain), Display("DP-1"));
+        var saves = store.SaveCount;
+
+        var e = await Assert.ThrowsAsync<WallpaperNotSupportedException>(
+            () => service.SetWallpaperAsync(Model(rain), SpanDisplay.From(displays.Displays)));
+
+        Assert.Equal(WallpaperPlayerFactory.CannotSpanMessage(Model(rain)), e.Message);
+        var player = Assert.Single(factory.Created);
+        Assert.Equal((0, false), (player.CloseCalls, player.IsDisposed));
+        Assert.Equal([("DP-1", rain)], Running(service));
+        Assert.Equal([("DP-1", rain)], store.Stored);
+        Assert.Equal(saves, store.SaveCount);
+        Assert.Equal([("DP-1", (string?)rain)], changed);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public async Task SetSpan_NoDisplays_Throws()
+    {
+        var service = CreateService(new MemoryLayoutStore());
+        var web = WallpaperFixture.Create(tmp, "web", "Web", WallpaperType.web);
+        displays.SetDisplays([]);
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => service.SetWallpaperAsync(Model(web), new DisplayMonitor { Id = DisplayMonitor.SpanId }));
+
+        Assert.Empty(factory.Created);
+    }
+
+    [Fact]
+    public async Task CloseSpan_RemovesEntryAndRaisesNull()
+    {
+        var store = new MemoryLayoutStore();
+        var service = CreateService(store);
+        var web = WallpaperFixture.Create(tmp, "web", "Web", WallpaperType.web);
+        await service.SetWallpaperAsync(Model(web), SpanDisplay.From(displays.Displays));
+
+        await service.CloseWallpaperAsync(DisplayMonitor.SpanId);
+
+        Assert.Empty(service.Wallpapers);
+        Assert.Empty(store.Stored);
+        Assert.Equal((DisplayMonitor.SpanId, (string?)null), changed.Last());
+        Assert.True(factory.Created[0].IsDisposed);
+    }
+
+    [Fact]
+    public async Task Restore_SpanEntry_StartsOnTheUnion()
+    {
+        var web = WallpaperFixture.Create(tmp, "web", "Web", WallpaperType.web);
+        var store = new MemoryLayoutStore(new WallpaperLayoutModel(DisplayMonitor.SpanId, web));
+        var service = CreateService(store);
+
+        await service.RestoreWallpaperAsync();
+        await service.RestoreWallpaperAsync(); // already running: nothing new
+
+        var player = Assert.Single(factory.Created);
+        var span = Assert.IsType<SpanDisplay>(player.Screen);
+        Assert.Equal((3840, 1080), (span.Width, span.Height));
+        Assert.Equal([(DisplayMonitor.SpanId, web)], Running(service));
+        Assert.Equal(0, store.SaveCount);
+    }
+
+    [Fact]
+    public async Task Restore_SpanEntry_NoDisplays_IsKeptForLater()
+    {
+        var web = WallpaperFixture.Create(tmp, "web", "Web", WallpaperType.web);
+        var store = new MemoryLayoutStore(new WallpaperLayoutModel(DisplayMonitor.SpanId, web));
+        var service = CreateService(store);
+        displays.SetDisplays([]);
+
+        await service.RestoreWallpaperAsync();
+
+        Assert.Empty(factory.Created);
+        Assert.Equal([(DisplayMonitor.SpanId, web)], store.Stored);
+        Assert.Single(service.Layout);
+    }
+
+    [Fact]
+    public async Task DisplaysChanged_RestartsSpan()
+    {
+        var store = new MemoryLayoutStore();
+        var service = CreateService(store);
+        var web = WallpaperFixture.Create(tmp, "web", "Web", WallpaperType.web);
+        await service.SetWallpaperAsync(Model(web), SpanDisplay.From(displays.Displays));
+
+        displays.SetDisplays(FakeDisplayManager.Parse("DP-1:1920x1080@0,0"));
+        await Wait.UntilAsync(() => changed.Count == 3, "span wallpaper restarted");
+
+        Assert.Equal((1, true), (factory.Created[0].CloseCalls, factory.Created[0].IsDisposed));
+        var span = Assert.IsType<SpanDisplay>(Assert.Single(service.Wallpapers).Screen);
+        Assert.Equal((1920, 1080), (span.Width, span.Height));
+        Assert.Equal([(DisplayMonitor.SpanId, (string?)web), (DisplayMonitor.SpanId, null), (DisplayMonitor.SpanId, web)], changed);
+        Assert.Equal([(DisplayMonitor.SpanId, web)], store.Stored);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public async Task DisplaysChanged_AllGone_ClosesSpanAndKeepsLayout()
+    {
+        var store = new MemoryLayoutStore();
+        var service = CreateService(store);
+        var web = WallpaperFixture.Create(tmp, "web", "Web", WallpaperType.web);
+        await service.SetWallpaperAsync(Model(web), SpanDisplay.From(displays.Displays));
+
+        displays.SetDisplays([]);
+        await Wait.UntilAsync(() => changed.Count == 2, "span wallpaper closed");
+
+        Assert.Empty(service.Wallpapers);
+        Assert.Single(factory.Created);
+        Assert.Equal([(DisplayMonitor.SpanId, web)], store.Stored);
+        Assert.Equal((DisplayMonitor.SpanId, (string?)null), changed.Last());
+
+        displays.SetDisplays(FakeDisplayManager.Parse("DP-2:2560x1440@0,0"));
+        await Wait.UntilAsync(() => changed.Count == 3, "span wallpaper restored");
+
+        var screen = Assert.Single(service.Wallpapers).Screen;
+        Assert.Equal((2560, 1440), (screen.Width, screen.Height));
+    }
+
+    [Fact]
+    public async Task DisplaysChanged_SpanUnchanged_KeepsThePlayer()
+    {
+        using var manager = new NotifyingDisplayManager(displays);
+        var store = new MemoryLayoutStore();
+        var service = new WallpaperService(manager, factory, store);
+        service.WallpaperChanged += (_, e) => changed.Enqueue((e.DisplayId, e.FolderPath));
+        var web = WallpaperFixture.Create(tmp, "web", "Web", WallpaperType.web);
+        await service.SetWallpaperAsync(Model(web), SpanDisplay.From(displays.Displays));
+
+        manager.RaiseDisplaysChanged();
+        // The change is handled on the thread pool under the service's lock; a call through that lock after a
+        // pause runs once it has been handled.
+        await Task.Delay(200);
+        await service.RestoreWallpaperAsync();
+
+        var player = Assert.Single(factory.Created);
+        Assert.Equal(0, player.CloseCalls);
+        Assert.Equal([(DisplayMonitor.SpanId, (string?)web)], changed);
+    }
+
+    [Fact]
     public async Task Shutdown_ClosesPlayersAndKeepsLayout()
     {
         var store = new MemoryLayoutStore();
@@ -432,5 +651,31 @@ public sealed class WallpaperServiceTests : IDisposable
         Assert.True(player.IsExited);
         Assert.Single(new JsonWallpaperLayoutStore(layoutPath).Load());
         Assert.Contains("exiting: cmd_close", File.ReadAllText(tmp.Combine("logs", "player-dummy-DP-1.log")));
+    }
+
+    /// <summary>Displays of another manager that can raise <see cref="IDisplayManager.DisplaysChanged"/> without a change.</summary>
+    private sealed class NotifyingDisplayManager(IDisplayManager inner) : IDisplayManager
+    {
+        public IReadOnlyList<DisplayMonitor> Displays => inner.Displays;
+
+        public DisplayMonitor? PrimaryDisplay => inner.PrimaryDisplay;
+
+        public event EventHandler? DisplaysChanged;
+
+        public DisplayMonitor? FindById(string id) => inner.FindById(id);
+
+        public void Refresh()
+        {
+        }
+
+        public void Start()
+        {
+        }
+
+        public void RaiseDisplaysChanged() => DisplaysChanged?.Invoke(this, EventArgs.Empty);
+
+        public void Dispose()
+        {
+        }
     }
 }

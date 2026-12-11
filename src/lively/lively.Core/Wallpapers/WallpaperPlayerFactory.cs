@@ -38,6 +38,14 @@ namespace lively.Core.Wallpapers
         public static bool CanSpan(WallpaperType type) =>
             type is WallpaperType.web or WallpaperType.webaudio or WallpaperType.url;
 
+        /// <summary>
+        /// The <see cref="WallpaperNotSupportedException"/> message for <paramref name="model"/> on a
+        /// <see cref="SpanDisplay"/> when it cannot span (<see cref="CanSpan"/>). Shared with WallpaperService, which
+        /// refuses such a wallpaper before closing anything.
+        /// </summary>
+        public static string CannotSpanMessage(LibraryModel model) =>
+            $"Only web wallpapers (web, webaudio, url) can span all displays; \"{model.Title}\" is a {model.LivelyInfo.Type} wallpaper.";
+
         /// <exception cref="WallpaperNotSupportedException"><paramref name="display"/> is a <see cref="SpanDisplay"/> and the wallpaper cannot span (<see cref="CanSpan"/>).</exception>
         /// <exception cref="WallpaperPlayerException">The wallpaper file or the player is missing.</exception>
         public IWallpaperPlayer Create(LibraryModel model, DisplayMonitor display, PlaybackState state)
@@ -46,8 +54,7 @@ namespace lively.Core.Wallpapers
             var type = model.LivelyInfo.Type;
             if (display is SpanDisplay && !CanSpan(type))
             {
-                throw new WallpaperNotSupportedException(
-                    $"Only web wallpapers (web, webaudio, url) can span all displays; \"{model.Title}\" is a {type} wallpaper.");
+                throw new WallpaperNotSupportedException(CannotSpanMessage(model));
             }
             var volume = Math.Clamp(state.Volume, 0, 100);
             var url = model.FilePath;

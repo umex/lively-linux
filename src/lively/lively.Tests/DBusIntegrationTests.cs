@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using lively.Common;
 using lively.Core;
 using lively.Core.DBus;
 using lively.Core.Desktop;
@@ -230,6 +231,61 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
         await StartAsync();
 
         await client.CloseWallpaperAsync("DP-9");
+    }
+
+    [DBusFact]
+    public async Task SetWallpaper_Span_RunsOneWallpaperOnTheSpanId()
+    {
+        await StartAsync();
+        var aurora = WallpaperFixture.Create(tmp, "aurora", "Aurora", WallpaperType.web);
+        await client.SetWallpaperAsync(rain, "DP-1");
+
+        await client.SetWallpaperAsync(aurora, DisplayMonitor.SpanId);
+
+        Assert.Equal([new RunningWallpaper(DisplayMonitor.SpanId, aurora)], await client.GetWallpapersAsync());
+        Assert.Equal([(DisplayMonitor.SpanId, aurora)], store.Stored);
+        var span = Assert.IsType<SpanDisplay>(fakeFactory.Created[1].Screen);
+        Assert.Equal((4480, 1440), (span.Width, span.Height));
+        await Wait.UntilAsync(() => changed.Contains(("DP-1", null)) && changed.Contains((DisplayMonitor.SpanId, aurora)), "WallpaperChanged signals");
+        // GetDisplays lists the real displays only.
+        Assert.Equal(["DP-1", "HDMI-A-1"], (await client.GetDisplaysAsync()).Select(x => x.Id));
+
+        await client.CloseWallpaperAsync(DisplayMonitor.SpanId);
+
+        Assert.Empty(await client.GetWallpapersAsync());
+        Assert.Empty(store.Stored);
+        await Wait.UntilAsync(() => changed.Contains((DisplayMonitor.SpanId, null)), "span closed signal");
+    }
+
+    [DBusFact]
+    public async Task SetWallpaper_VideoOnSpan_IsNotSupported()
+    {
+        await StartAsync();
+        await client.SetWallpaperAsync(rain, "DP-1");
+
+        Assert.Equal(CoreErrors.NotSupported, await ErrorNameOf(() => client.SetWallpaperAsync(waves, DisplayMonitor.SpanId)));
+
+        Assert.Equal([new RunningWallpaper("DP-1", rain)], await client.GetWallpapersAsync());
+        Assert.Single(fakeFactory.Created);
+    }
+
+    [DBusFact]
+    public async Task WallpaperProperties_OnSpan_WorkByThatId()
+    {
+        await StartAsync();
+        var propertiesChanged = new ConcurrentQueue<string>();
+        client.WallpaperPropertiesChanged += (_, display) => propertiesChanged.Enqueue(display);
+        await client.SetWallpaperAsync(WallpaperFixture.CreateLivelyProperties(tmp, "props", "Props"), DisplayMonitor.SpanId);
+        var player = Assert.Single(fakeFactory.Created);
+
+        Assert.Contains("\"speed\"", await client.GetWallpaperPropertiesAsync(DisplayMonitor.SpanId));
+        await client.SetWallpaperPropertyAsync(DisplayMonitor.SpanId, "speed", "75");
+        await client.ResetWallpaperPropertiesAsync(DisplayMonitor.SpanId);
+
+        var slider = Assert.Single(player.Sent.OfType<lively.Models.Message.LivelySlider>());
+        Assert.Equal(("speed", 75.0), (slider.Name, slider.Value));
+        await Wait.UntilAsync(() => propertiesChanged.Count == 2, "a signal for the set and the reset");
+        Assert.Equal([DisplayMonitor.SpanId, DisplayMonitor.SpanId], propertiesChanged);
     }
 
     [DBusFact]
