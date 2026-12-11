@@ -22,7 +22,8 @@ Lively Linux runs as three kinds of processes:
   videos, web pages and website addresses, the users' `LivelyProperties.json` values, the
   now-playing track of MPRIS players and the player processes. It keeps running when the UI is
   closed.
-- **Players** render one wallpaper on one display:
+- **Players** render one wallpaper on one display or, for a [span](#core1-methods-and-signals)
+  wallpaper, one web page across all displays:
 
   | Session | `video`, `gif` | `web`, `webaudio`, `url` | Other wallpaper types |
   | --- | --- | --- | --- |
@@ -56,9 +57,9 @@ handlers in `lively.Core` and `lively`). The constants live in `lively.Common/Co
 | Member | Signature | Description |
 | --- | --- | --- |
 | `GetDisplays` | → `a(ss(iiii)db)` | `(id, description, (x, y, width, height), scale, primary)` per connected display. Exactly one is primary. |
-| `GetWallpapers` | → `a(ss)` | `(display id, wallpaper folder)` of the running wallpapers. |
-| `SetWallpaper` | `ss` (folder, display) → | Starts the wallpaper in `folder` on `display`, replacing the one running there, and records it in the layout. Returns once the player reported `msg_wploaded` (at most 15 s), or fails. |
-| `CloseWallpaper` | `s` (display) → | Closes the wallpaper on `display` and removes it from the layout. An unknown id is not an error (it may belong to an unplugged display). |
+| `GetWallpapers` | → `a(ss)` | `(display id, wallpaper folder)` of the running wallpapers; a span wallpaper is one entry, `span`. |
+| `SetWallpaper` | `ss` (folder, display) → | Starts the wallpaper in `folder` on `display` (`span`: across all displays, see below), replacing the one running there, and records it in the layout. Returns once the player reported `msg_wploaded` (at most 15 s), or fails. |
+| `CloseWallpaper` | `s` (display) → | Closes the wallpaper on `display` (or `span`) and removes it from the layout. An unknown id is not an error (it may belong to an unplugged display). |
 | `CloseAllWallpapers` | → | Closes every wallpaper and clears the layout. |
 | `GetSettings` | → `s` | Settings as JSON. |
 | `SetSettings` | `s` → | Replaces the settings with the given JSON object and saves them. A changed `WallpaperVolume` (0-100, 0 = muted) applies to the running wallpapers at once; `Startup` writes or removes the autostart entry. |
@@ -67,13 +68,13 @@ handlers in `lively.Core` and `lively`). The constants live in `lively.Common/Co
 | `ImportVideo` | `s` (path) → `s` (folder) | Copies the video at the absolute `path` into a new folder under `library/wallpapers` (with `thumbnail.jpg` and a `LivelyInfo.json` of type `video`) and returns that folder. The folder name is the file name in lower case `a-z0-9-` (at most 60 characters), with `-2`, `-3`, … when taken. Needs `ffmpeg` and `ffprobe` on the daemon's PATH. No signal is sent; the caller adds the folder to its library. |
 | `ImportWeb` | `s` (path) → `s` (folder) | Copies a web page into a new folder under `library/wallpapers` and returns that folder. An `.html`/`.htm` file is copied alone. A folder is copied with its subfolders; its page is `index.html`, else `index.htm`, else its only top-level HTML file (none or several is an error). The title is the page's `<title>` (first 64 KiB, at most 100 characters), else the file or folder name. A folder that already has a `LivelyInfo.json` of type `web` or `webaudio` keeps it (other types are refused). A folder that is or contains the library is refused. Symbolic links to directories, and links that leave the folder, are skipped. `LivelyInfo.json` is written last, without a thumbnail. |
 | `AddUrl` | `s` (url) → `s` (folder) | Adds an absolute `http`/`https` address with a host as a new `url` wallpaper (`FileName` is the normalized address, the title is host and path) and returns its folder. No network access. Addresses with a user name or password are refused; error messages and logs never contain them. The same address twice gives two folders. |
-| `GetWallpaperProperties` | `s` (display) → `s` (properties) | The `LivelyProperties.json` text of the wallpaper running on `display`, with the user's values for that display ([the display's copy](#the-users-copy)). |
+| `GetWallpaperProperties` | `s` (display) → `s` (properties) | The `LivelyProperties.json` text of the wallpaper running on `display` (or `span`), with the user's values for that display ([the display's copy](#the-users-copy)). |
 | `SetWallpaperProperty` | `sss` (display, name, value) → | Sets property `name` from `value`, a JSON literal ([value types](#value-types); `null` presses a button), saves it in the display's copy (not for buttons) and sends the `lp_*` message to that display's player only. |
 | `ResetWallpaperProperties` | `s` (display) → | Replaces the display's copy with the wallpaper's own file and sends the player `lp_button` `lively_default_settings_reload` with `IsDefault:true`, so the page gets every default again. |
 | `Quit` | → | Closes the wallpapers (the layout is kept) and exits the daemon. |
-| signal `WallpaperChanged` | `ss` (display, folder) | A wallpaper started, or closed when `folder` is `""`. Sent for every change, also for those made by other clients, restores and crashed players. |
+| signal `WallpaperChanged` | `ss` (display, folder) | A wallpaper started, or closed when `folder` is `""`; `display` is `span` for a span wallpaper. Sent for every change, also for those made by other clients, restores and crashed players. |
 | signal `DisplaysChanged` | | The display list changed; call `GetDisplays`. |
-| signal `Error` | `ss` (display, message) | A player failed to load or exited unexpectedly. |
+| signal `Error` | `ss` (display, message) | A player failed to load or exited unexpectedly (`span` for a span wallpaper). |
 | signal `PausedChanged` | `b` (paused) | The paused state changed (sent only on a change). |
 | signal `WallpaperUpdated` | `s` (folder) | The `LivelyInfo.json` of a wallpaper folder changed; reload that folder. Sent when a web wallpaper got its thumbnail ([Thumbnails](#thumbnails-of-web-wallpapers)). |
 | signal `WallpaperPropertiesChanged` | `s` (display) | A property of the wallpaper on `display` was set, a button pressed, or the properties were reset (by any client); call `GetWallpaperProperties`. |
@@ -94,18 +95,46 @@ Rules:
 - The layout (`WallpaperLayout.json`) is the user's intent. At start the daemon restores every
   entry whose display is connected; entries of unplugged displays are kept and restored when the
   display comes back (displays are polled every 5 s).
+- **`span` means all displays:** a pseudo display id that runs one web wallpaper across every
+  connected display (upstream Lively's "Span" arrangement).
+  - `SetWallpaper`, `CloseWallpaper` and the three properties methods accept it; `GetWallpapers`,
+    `WallpaperChanged` and `Error` use it. `""` never means `span`. With no display connected,
+    `SetWallpaper` and the properties methods give `DisplayNotFound` for `span`.
+  - `GetDisplays` lists the real displays only; a client adds the entry itself (the UI's Library
+    page ends its Display box with **All displays (span, 7040x1440)**).
+  - Its geometry is the bounding box of the displays in logical pixels: X and Y are the smallest,
+    each display covers `X .. X + Width/Scale` and `Y .. Y + Height/Scale`. Its scale is the
+    largest. It is never primary.
+  - Only `web`, `webaudio` and `url` wallpapers can span; others fail with `NotSupported` before
+    anything is closed.
+  - Replace and forget: setting `span` closes every per-display wallpaper
+    (`WallpaperChanged(display, "")` for each) and removes every per-display layout entry, also
+    those of unplugged displays; setting a wallpaper on one display closes the span wallpaper and
+    removes its entry. They are closed and forgotten before the new player
+    starts, so they stay closed and forgotten when it fails. The layout holds either one `span`
+    entry or per-display entries, never both.
+  - Restore: a `span` entry waits until at least one display is connected and then spans the
+    displays connected at that moment.
+  - Display changes: any change of the display list or of a display (position, mode, scale, …)
+    restarts a running span wallpaper on the new bounding box (`WallpaperChanged("span", "")`, then
+    with the folder). When no display is left it is closed and its entry kept. When the player
+    notices the change first it exits (`outputs changed`, see [Span mode](#span-mode)), which gives
+    an `Error("span", …)` as any unexpected exit; the next display poll starts it again.
+  - The span wallpaper has its own player arguments ([Launch](#launch)) and its own copy of the
+    properties ([below](#the-users-copy)).
 
 ### Errors
 
 | Error name | When |
 | --- | --- |
 | `io.github.lively_linux.Error.WallpaperNotFound` | The folder is relative, missing, or has no readable `LivelyInfo.json`. |
-| `io.github.lively_linux.Error.DisplayNotFound` | No display with that id is connected (or `""` and no display at all). |
+| `io.github.lively_linux.Error.DisplayNotFound` | No display with that id is connected (or `""` or `span` and no display at all). |
 | `io.github.lively_linux.Error.PlayerFailed` | The wallpaper file is missing, the player could not start, reported `Success:false`, exited early, or did not load within 15 s. |
 | `io.github.lively_linux.Error.InvalidSettings` | `SetSettings` got malformed JSON or not a JSON object. |
 | `io.github.lively_linux.Error.ImportFailed` | `ImportVideo` got a relative or missing path, the file has no video stream, or ffmpeg/ffprobe is missing or failed; `ImportWeb` found no usable page or a refused folder; `AddUrl` got no absolute http(s) address. Nothing is left in the library. |
 | `io.github.lively_linux.Error.NoProperties` | No wallpaper runs on the display, or it has no (valid) `LivelyProperties.json`. |
 | `io.github.lively_linux.Error.InvalidProperty` | `SetWallpaperProperty` got an unknown or read-only property (label, unknown type), a value that is empty or not one JSON literal, or one the property does not accept. |
+| `io.github.lively_linux.Error.NotSupported` | `SetWallpaper` on `span` with a wallpaper that is not `web`, `webaudio` or `url` (`Only web wallpapers (web, webaudio, url) can span all displays; "<title>" is a <type> wallpaper.`). Nothing is closed. |
 | `io.github.lively_linux.Error.Failed` | Anything else, for example a call that arrives while the daemon shuts down. |
 
 ### Settings JSON
@@ -198,6 +227,8 @@ busctl --user call $D SetWallpaper ss ~/.local/share/lively-wallpaper/library/wa
 busctl --user call $D GetWallpapers
 # a(ss) 1 "DP-1" "/home/user/.local/share/lively-wallpaper/library/wallpapers/sample"
 busctl --user call $D CloseWallpaper s DP-1
+busctl --user call $D SetWallpaper ss ~/.local/share/lively-wallpaper/library/wallpapers/aurora span   # all displays, web only
+busctl --user call $D CloseWallpaper s span
 busctl --user call $D GetSettings
 busctl --user call $D SetSettings s '{"Language":"de-DE"}'
 busctl --user call $D SetSettings s '{"Startup":true,"WallpaperVolume":0}'   # autostart at login, muted
@@ -234,6 +265,7 @@ to the daemon, else `dotnet <player>.dll`:
 | `--wallpaper-geometry <W>x<H>` | `2560x1440` (logical size) |
 | `--wallpaper-volume <0-100>` | `0` (the `WallpaperVolume` setting; 0 mutes) |
 | backend arguments (Wayland only) | `--wallpaper-backend wayland --wallpaper-output DP-1 --wallpaper-desktop kde` |
+| `--wallpaper-span <name>,<name>,…` (`lively-player-web`, span wallpaper, Wayland only; replaces `--wallpaper-output`) | `DP-1,DP-3,DP-2` |
 | `--mpv-log <path>` (`lively-player-mpv`) | `~/.local/state/lively-wallpaper/logs/player-mpv-DP-1.log` |
 | `--dummy-log <path>` (`lively-player-dummy`) | `~/.local/state/lively-wallpaper/logs/player-dummy-DP-1.log` |
 | `--web-log <path>` (`lively-player-web`) | `~/.local/state/lively-wallpaper/logs/player-web-DP-1.log` |
@@ -245,17 +277,25 @@ to the daemon, else `dotnet <player>.dll`:
 
 For `url` wallpapers `--wallpaper-url` is the address; for other types an absolute path.
 
+For a [span](#core1-methods-and-signals) wallpaper the core passes `--wallpaper-display span`,
+`--wallpaper-geometry` of the bounding box (`7040x1440`, logical) and the backend arguments with
+every display in `GetDisplays` order and no `--wallpaper-output`
+(`--wallpaper-backend wayland --wallpaper-span DP-1,DP-3,DP-2 --wallpaper-desktop kde`). The log,
+profile and property paths use `span`: `player-web-span.log`, `WebEngine/span`,
+`wpdata/<wallpaper folder name>/span/LivelyProperties.json`.
+
 The free-text `Arguments` of the wallpaper's `LivelyInfo.json` are passed too, as upstream does:
 each `--name` becomes `--wallpaper-name` (`"--audio --pause-event true"` gives
 `--wallpaper-audio --wallpaper-pause-event true`), a word without `--` is kept only as the value
 right after a kept option, and the names the core sets itself (`url`, `type`, `display`,
-`geometry`, `volume`, `backend`, `output`, `desktop`, `property`) are dropped with their value.
+`geometry`, `volume`, `backend`, `output`, `desktop`, `property`, `span`) are dropped with their value.
 They come first, so the core's own options (later on the command line) win. For a `webaudio`
 wallpaper the core appends `--wallpaper-audio true` unless its `Arguments` already pass `--audio`.
 What the known ones do: [Wallpaper options](#wallpaper-options).
 
-Players must ignore `--wallpaper-*` arguments they do not know. For tests the dummy player also
-takes `--dummy-load-delay <ms>`, `--dummy-hang` and `--dummy-fail`.
+Players must ignore `--wallpaper-*` arguments they do not know (`lively-player-dummy` ignores
+`--wallpaper-span`). For tests the dummy player also takes `--dummy-load-delay <ms>`,
+`--dummy-hang` and `--dummy-fail`.
 
 ### Messages
 
@@ -335,6 +375,9 @@ displays is asked once) and each player is asked once; an answer after the wallp
 replaced is ignored. A failed or unanswered request is not repeated until the wallpaper starts
 again.
 
+The thumbnail of a [span](#core1-methods-and-signals) wallpaper is the whole page across all
+displays, a panorama: 480x98 for a 7040x1440 span.
+
 ### Lifetime
 
 1. **Handshake:** the player sends `msg_wploaded {"Success":true}` once the wallpaper is visible
@@ -391,6 +434,7 @@ The wallpaper's own file is never written. The core keeps one copy per wallpaper
   is replaced. The copy is rewritten only when its text differs from the normalised merge, so a
   copy not yet in normalised form is rewritten once.
 - Writes go to a temporary file that is renamed over the copy.
+- A [span](#core1-methods-and-signals) wallpaper has a copy of its own, with `span` as the display.
 - When the wallpaper's file is invalid the player gets no `--wallpaper-property` and the page
   keeps its own defaults (a warning in `daemon.log`).
 
@@ -758,7 +802,8 @@ with `LIVELYWEB02`. CMake caches the probe, so run `dotnet clean` after installi
 `pipewire-devel`; `-DLIVELY_WEB_AUDIO=OFF` in `WebPlayerCMakeArgs` turns it off without a warning.
 
 **Arguments:** the `--wallpaper-*` set above (`--wallpaper-output`, else `--wallpaper-display`, is
-required), `--web-log <path>`, `--web-profile <dir>`, `--wallpaper-property <path>`,
+required, unless `--wallpaper-span` names the outputs: [Span mode](#span-mode)),
+`--web-log <path>`, `--web-profile <dir>`, `--wallpaper-property <path>`,
 `--wallpaper-pause-event [true|false]`, `--wallpaper-audio [true|false]`
 ([Audio data](#audio-data)) and `--wallpaper-system-nowplaying [true|false]`
 ([Now playing](#now-playing)). `--wallpaper-url` is an absolute path, a
@@ -846,7 +891,7 @@ drivers print cannot corrupt the protocol.
 | Code | When |
 | --- | --- |
 | 0 | `cmd_close`, stdin EOF, `SIGTERM`, `SIGINT`, or the compositor closed the layer surface. |
-| 1 | Invalid arguments, a missing page file, no Wayland session, no `zwlr_layer_shell_v1`, unknown output (`unknown output X (outputs: DP-1, DP-2, DP-3)`), the profile directory cannot be created, a local page fails to load before it was shown, the output was removed, the web render process ended, or a fatal Qt error. The player first sends `msg_console` (category 1) with the reason and, if not sent yet, `msg_wploaded {"Success":false}`, and writes `lively-player-web: <reason>` to stderr. |
+| 1 | Invalid arguments, a missing page file, no Wayland session, no `zwlr_layer_shell_v1`, unknown output (`unknown output X (outputs: DP-1, DP-2, DP-3)`), the profile directory cannot be created, a local page fails to load before it was shown, the output was removed (span mode: `outputs changed`), a span mode failure ([below](#span-mode)), the web render process ended, or a fatal Qt error. The player first sends `msg_console` (category 1) with the reason and, if not sent yet, `msg_wploaded {"Success":false}`, and writes `lively-player-web: <reason>` to stderr. |
 
 **Log** (`--web-log`, appended, timestamped): the arguments, the chosen output with size, position
 and device pixel ratio, the profile, load events, the WebGL line, received commands, suspend and
@@ -856,20 +901,22 @@ not be used), held and dropped page calls, playback events, the `audio:` lines (
 `no livelyAudioListener, capture off`, `cannot start capture: <reason>`), the `nowplaying:` lines,
 screenshots, refusals, page console messages, Qt warnings (`qt: …`) and the exit reason and code.
 
-**Tests:** the parts that need only Qt Core (properties, page calls, options, protocol, the audio
-spectrum) are the
+**Tests:** the parts that need only Qt Core (properties, page calls, options including
+`--wallpaper-span`, protocol, the audio spectrum, the span layout `SpanLayout`) are the
 static library `lively-player-web-core`, tested by `lively-player-web-tests` (Qt Test, registered
 with CTest; the CMake option `LIVELY_WEB_TESTS`, on by default, builds it). After `dotnet build`
 run `ctest --test-dir lively.Player.Web/obj/Debug/cmake --output-on-failure` from `src/lively`
 (`build` for the build alone, below); CI's Fedora job runs it too. `dotnet test` drives the real
 player for loading, pause and resume, screenshots, exit codes, the properties restore, `lp_*`
-calls, the pause event, held calls, `livelyAudioListener` frames and `livelyCurrentTrack` calls
-(`WebPlayerProcessTests`). The unit tests need no PipeWire server; the audio test passes without
-one, or without sound playing, and says so in its output.
+calls, the pause event, held calls, `livelyAudioListener` frames, `livelyCurrentTrack` calls and
+span mode (`WebPlayerProcessTests`; span mode in `SpansAllOutputs`). The unit tests need no
+PipeWire server; the audio test passes without one, or without sound playing, and says so in its
+output.
 
 **Limitations:**
 
-- One Chromium instance (with its helper processes) per display, a few hundred MB each.
+- One Chromium instance (with its helper processes) per display, a few hundred MB each; one for a
+  span wallpaper.
 - Mute and unmute only, no volume level.
 - Media elements outside the document (`new Audio()` never attached) or in shadow trees stay
   paused after `cmd_suspend` and `cmd_resume`.
@@ -888,6 +935,10 @@ one, or without sound playing, and says so in its output.
 - While the session is locked KWin sends no frame callbacks: pages do not animate, and a player
   started then may not draw its first frame (and so not report loaded) until the session is
   unlocked.
+- Span mode: web wallpapers only; every named output must be present at start; one Chromium page
+  of the bounding box's size, so the cost of WebGL grows with it; OpenGL and the basic render loop
+  are forced; touch is not forwarded. Mixed device pixel ratios (rendered at the largest, the
+  other slices downscaled), fractional scales and device pixel ratios other than 1 are untested.
 
 **By hand** (from `src/lively`, after `dotnet build`):
 
@@ -902,6 +953,9 @@ $P --wallpaper-url ~/pages/aurora.html --wallpaper-type web --wallpaper-output D
 {"Type":12,"Name":"speed","Value":75,"Step":1}                      # livelyPropertyListener("speed", 75)
 {"Type":11,"Info":{"Title":"Song","Artist":"Band"}}                 # with --wallpaper-system-nowplaying: livelyCurrentTrack('{"Artist":"Band","Title":"Song"}')
 {"Type":5}                                                          # exit 0; Ctrl+D and kill -TERM also exit 0
+$P --wallpaper-url ~/pages/aurora.html --wallpaper-type web --wallpaper-display span --wallpaper-span DP-1,DP-3,DP-2 \
+   --web-log /tmp/span.log
+# span mode: one page across DP-1, DP-3 and DP-2; the same commands work, the screenshot is the whole page
 ```
 
 The sound stream: `pactl list sink-inputs | grep -B20 'application.name = "lively-player-web"'`
@@ -911,3 +965,69 @@ The audio capture of a `--wallpaper-audio` wallpaper is the node `lively-player-
 
 Built alone: `cmake -S lively.Player.Web -B lively.Player.Web/build -DCMAKE_BUILD_TYPE=Release &&
 cmake --build lively.Player.Web/build -j` (the `build/` folder is ignored by git).
+
+### Span mode
+
+With `--wallpaper-span` the player shows one page across several outputs. The core starts it this
+way for a wallpaper on the pseudo display `span`
+([Core1 methods and signals](#core1-methods-and-signals)).
+
+- **Arguments:** `--wallpaper-span <name>[,<name>…]` names the outputs; the names are trimmed, and
+  an empty or repeated one is an error (`invalid --wallpaper-span "…", …`). A name no output has
+  fails as with one output (`unknown output X (outputs: …)`). `--wallpaper-output` and
+  `--wallpaper-display` are not needed and name no output. `--wallpaper-geometry` is accepted but
+  not used: the page size is the bounding box of the outputs' `QScreen::geometry()` (logical
+  pixels in the compositor's global space). The other options work as with one output.
+- **Surfaces:** the page (`WallpaperView.qml`, the same `WebEngineView` as with one output) lives
+  in an offscreen `QQuickWindow` driven by a `QQuickRenderControl`. It is laid out at the bounding
+  box's size and rendered at the largest device pixel ratio of the outputs into one OpenGL texture,
+  mirrored so that the page's top row is the texture's first row. Every output gets a layer-shell
+  window with the settings of **Surface** above, whose `SliceItem` draws that output's part of the
+  texture (a `QSGImageNode` with a source rect, linear filtering). Parts of the bounding box that no
+  output covers are laid out but not shown.
+- **Graphics:** everything shares one QRhi and one OpenGL context on the GUI thread. The player sets
+  `QSG_RENDER_LOOP=basic` unless the variable is set (a value set by the user is kept) and selects
+  the OpenGL scene graph API. A `QSG_RHI_BACKEND` other than OpenGL fails with
+  `span mode needs the OpenGL scene graph backend, not <API>`. The texture is a native GL texture,
+  not a `QRhiTexture`, because the QRhi headers are only in Fedora's `qt6-qtbase-private-devel`. A
+  page larger than `GL_MAX_TEXTURE_SIZE` fails with
+  `span mode: the page needs a <W>x<H> texture, the GPU allows at most <N>x<N>`.
+- **Frames:** the render control's `sceneChanged` and `renderRequested` schedule one offscreen
+  frame, coalesced, at most one per 1000 / (highest refresh rate of the outputs) ms (60 Hz when
+  none is reported). Each slice window then updates, paced by its output's frame callbacks.
+- **Loaded:** as with one output (a local page after its load, a `url` wallpaper as soon as it is
+  shown); shown means that every slice window has swapped its first frame.
+- **Suspend:** there is no still frame. Rendering into the texture stops before the view is frozen,
+  so the slices keep the last frame; `cmd_resume` renders a frame at once.
+- **Screenshots:** `cmd_screenshot` reads the texture back (`glReadPixels`): the whole bounding box
+  at the render scale, also while suspended.
+- **Input:** pointer events of each slice window (press, release, double click, move, hover, enter
+  and leave, wheel) go to the page window with the position moved by the output's place in the
+  bounding box (`SpanLayout::toPage`). The keyboard never reaches the page; touch is not forwarded.
+  For the tests, with the environment variable `LIVELY_WEB_INPUT_TEST` set, the player sends the
+  last output's slice window, 3 s after the surface was shown, a synthetic Enter at (0, 20) and a
+  mouse move to (10, 20), and one second later a left press and release there and a Leave, as if
+  they came from the compositor.
+- **Outputs:** a spanned output removed, its geometry changed, or any output added ends the player
+  with `outputs changed` (exit 1); the daemon starts it again on the new bounding box. A slice
+  window closed by the compositor ends it with exit code 0, as with one output.
+- **Log:** besides the lines of single-output mode:
+
+  ```
+  output DP-1: 2560x1440 at 0,0, device pixel ratio 1               (one per output)
+  span: union 7040x1440 at 0,0, render scale 1, texture 7040x1440
+  render loop basic, OpenGL
+  slice DP-1: shares the page's QRhi                                 (one per output)
+  slice DP-1 shown, 2560x1440                                        (one per output)
+  surface shown, 7040x1440
+  loaded file:///home/user/pages/aurora.html (web) on span DP-1,DP-3,DP-2
+  rendering paused                                                   (cmd_suspend)
+  suspended: page frozen, no still frame
+  rendering resumed                                                  (cmd_resume)
+  output DP-2 removed                                                (or added, or changed to …)
+  ```
+
+- **Exit codes:** as with one output. Span mode adds, with exit code 1: `outputs changed`, an
+  invalid `--wallpaper-span`, the OpenGL and texture failures above, and the other failures to set
+  up the page, the texture or a slice window (for example
+  `cannot create the window for output <name>`).

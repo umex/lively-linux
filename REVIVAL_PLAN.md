@@ -107,7 +107,8 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md)):
   Wayland compositor works. Hot-plug is detected by polling every 5 s. Only the integer scale is
   known, and Wayland has no primary display: the output at (0, 0) is taken as primary, which may
   not match KDE's own primary.
-- One wallpaper per display; span and duplicate arrangements are not implemented.
+- One wallpaper per display. The span arrangement came in Phase 4.5, for web wallpapers only;
+  the duplicate arrangement is not implemented.
 - Desktop backends detect the session (Wayland/X11, KDE/GNOME/wlroots-like) but do not place
   wallpapers yet.
 
@@ -384,15 +385,56 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#now-playing)):
   real-player test (`CurrentTrack_IsPassedAsJsonStringAndReplayedOnResume`) for the call, the
   held call on resume and the replay after a reload.
 
-### Phase 4.5 — Span a web wallpaper across all monitors
+### Phase 4.5 — Span a web wallpaper across all monitors (done)
 
-Decided on 2026-11-17; not part of Phase 4a.
+Decided on 2026-11-17; not part of Phase 4a. Done on 2026-12-11.
 
 - One page rendered at the combined size of all monitors, with a window per monitor showing its
   slice, as an extra launch mode of `lively-player-web`.
 - Mouse positions mapped back to the page.
 - A "span" arrangement in the core layout and a way to choose it in the UI.
 - Web wallpapers only.
+
+Notes on what was built (details in [docs/ipc.md](docs/ipc.md#span-mode)):
+
+- Core: the pseudo display `span` (`SpanDisplay`), the bounding box of all connected displays in
+  logical pixels with the largest scale, never primary. `SetWallpaper`, `CloseWallpaper` and the
+  properties methods take it; `GetWallpapers`, `WallpaperChanged` and `Error` use it; `GetDisplays`
+  does not list it. Only `web`, `webaudio` and `url` wallpapers can span; others fail with the new
+  error `NotSupported` before anything is closed.
+- Replace and forget: a span wallpaper closes every per-display wallpaper and removes their layout
+  entries, and a per-display wallpaper does the same to the span one, so the layout holds one
+  `span` entry or per-display entries, never both. A `span` entry is restored once a display is
+  connected; any change of the displays restarts the span wallpaper on the new bounding box, and
+  when none is left it is closed and the entry kept.
+- Launch: `--wallpaper-display span`, the bounding box as `--wallpaper-geometry`, and
+  `--wallpaper-span DP-1,DP-3,DP-2` instead of `--wallpaper-output`. Log, profile and properties
+  copy are kept under `span`; `span` joined the option names a wallpaper's `Arguments` cannot pass.
+- Player: span mode in `lively-player-web`. The page (`WallpaperView.qml`, shared with the
+  single-output mode) is rendered offscreen through a `QQuickRenderControl`, at the bounding box's
+  size and the largest device pixel ratio, into one OpenGL texture; one layer-shell window per
+  output draws its slice of it (`SliceItem`). Everything shares one QRhi and one GL context on the
+  GUI thread, so span mode forces the basic render loop and the OpenGL scene graph API. The texture
+  is a native GL texture, as the QRhi headers are only in `qt6-qtbase-private-devel` on Fedora.
+  Frames are coalesced and capped at the fastest output's refresh rate. The player reports loaded
+  once every slice has shown a frame; a suspend keeps the last frame without a still; a screenshot
+  reads the texture back, so the thumbnail of a span wallpaper is a panorama. A change of the
+  outputs ends the player (`outputs changed`) and the daemon starts it again.
+- Input: pointer events of each slice window go to the page, moved by the output's place in the
+  bounding box (`SpanLayout::toPage`). The keyboard never reaches the page; touch is not forwarded.
+- UI: the Library page's Display box ends with **All displays (span, 7040x1440)**; Set, Close and
+  Customise act on `span`, and the status texts say "all displays (span)".
+- Tests: .NET tests for `SpanDisplay`, the arguments, the service (replace and forget, restore,
+  display changes, `NotSupported`), D-Bus and the view model; Qt Test unit tests for
+  `--wallpaper-span` and `SpanLayout`; a real-player test (`SpansAllOutputs`).
+- Measured on 2026-12-11 at 7040x1440: the player's main process takes about 8 % of a core with a
+  simple animated page (5.5 % on one output). A full-size readback encoded as PNG took 435 ms, a
+  960 pixels wide JPEG about 120 ms.
+- Left for later: mixed and fractional scales and device pixel ratios other than 1 are untested
+  (mixed ratios render at the largest and downscale the other slices); touch input is not
+  forwarded; `DisplayMonitor` `Width`/`Height` are mode pixels while `X`/`Y` are logical, so the
+  span geometry divides by the integer scale, and a logical size in the model would suit fractional
+  scales better.
 
 ### Phase 5 — Library and app features
 
