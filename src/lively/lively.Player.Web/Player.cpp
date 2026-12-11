@@ -1,12 +1,12 @@
 #include "Player.h"
 
+#include "LayerSurface.h"
 #include "LivelyProperties.h"
 #include "PageScript.h"
 #include "PlayerLog.h"
 #include "PosixInput.h"
 #include "Protocol.h"
-
-#include <LayerShellQt/Window>
+#include "SpanSurface.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -112,6 +112,7 @@ Player::~Player()
     // The window and its WebEngineView go first, then the deferred delete of the page, and only then the
     // profile: QtWebEngine warns when a profile is released while a page still uses it.
     m_window.reset();
+    m_span.reset();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     m_profileOwner.reset();
     m_engine.reset();
@@ -132,32 +133,42 @@ bool Player::start()
     });
     connect(m_stdin, &StdinReader::closed, this, [this](const QString &reason) { quit(0, reason); });
 
-    QScreen *screen = findScreen();
-    if (!screen)
-        return false;
+    QScreen *screen = nullptr;
+    if (m_options.span.isEmpty()) {
+        screen = findScreen(m_options.output);
+        if (!screen)
+            return false;
+    }
 
     m_engine = std::make_unique<QQmlEngine>();
     connect(m_engine.get(), &QQmlEngine::warnings, this, [this](const QList<QQmlError> &warnings) {
         for (const QQmlError &warning : warnings)
             m_log.write(u"qml: "_s + warning.toString());
     });
-    if (!createProfile() || !createWindow(screen))
+    if (!createProfile())
         return false;
-
-    connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this](QScreen *removed) {
-        if (removed == m_screen)
-            fail(u"output %1 was removed"_s.arg(m_options.output));
-    });
+    if (!m_options.span.isEmpty()) {
+        // SpanSurface watches its outputs itself.
+        if (!createSpan())
+            return false;
+    } else {
+        if (!createWindow(screen))
+            return false;
+        connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this](QScreen *removed) {
+            if (removed == m_screen)
+                fail(u"output %1 was removed"_s.arg(m_options.output));
+        });
+    }
 
     m_log.write(u"loading %1%2"_s.arg(m_options.url.toString(), m_options.remote ? u" (remote)"_s : QString()));
     emit loadRequested(m_options.url);
     return true;
 }
 
-QScreen *Player::findScreen()
+QScreen *Player::findScreen(const QString &name)
 {
     for (QScreen *screen : QGuiApplication::screens()) {
-        if (screen->name() == m_options.output) {
+        if (screen->name() == name) {
             m_log.write(u"output %1: %2x%3 at %4,%5, device pixel ratio %6"_s.arg(screen->name())
                             .arg(screen->size().width())
                             .arg(screen->size().height())
@@ -167,7 +178,7 @@ QScreen *Player::findScreen()
             return screen;
         }
     }
-    fail(u"unknown output %1 (outputs: %2)"_s.arg(m_options.output, screenNames()));
+    fail(u"unknown output %1 (outputs: %2)"_s.arg(name, screenNames()));
     return nullptr;
 }
 
@@ -234,16 +245,7 @@ bool Player::createWindow(QScreen *screen)
     m_window->setScreen(screen);
     m_window->resize(m_options.geometry.isEmpty() ? screen->size() : m_options.geometry);
 
-    // Must be configured before the platform window exists, i.e. before show().
-    auto *layer = LayerShellQt::Window::get(m_window.get());
-    layer->setLayer(LayerShellQt::Window::LayerBackground);
-    layer->setAnchors({LayerShellQt::Window::AnchorTop, LayerShellQt::Window::AnchorBottom,
-                       LayerShellQt::Window::AnchorLeft, LayerShellQt::Window::AnchorRight});
-    layer->setExclusiveZone(-1);
-    layer->setScope(u"lively-wallpaper"_s);
-    layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
-    layer->setActivateOnShow(false);
-    layer->setScreen(screen);
+    configureWallpaperLayer(m_window.get(), screen);
 
     m_firstFrame = connect(m_window.get(), &QQuickWindow::frameSwapped, this, &Player::onFirstFrame,
                            Qt::QueuedConnection);
@@ -255,13 +257,60 @@ bool Player::createWindow(QScreen *screen)
     return true;
 }
 
+bool Player::createSpan()
+{
+    QList<QScreen *> screens;
+    QList<SpanOutput> outputs;
+    for (const QString &name : m_options.span) {
+        QScreen *screen = findScreen(name);
+        if (!screen)
+            return false;
+        screens << screen;
+        outputs << SpanOutput{name, screen->geometry(), screen->devicePixelRatio()};
+    }
+    const SpanLayout layout = SpanLayout::fromOutputs(outputs);
+    if (!layout.isValid()) {
+        fail(u"the outputs %1 cover no area"_s.arg(m_options.span.join(u',')));
+        return false;
+    }
+    const QRect area = layout.unionRect();
+    m_log.write(u"span: union %1x%2 at %3,%4, render scale %5, texture %6x%7"_s.arg(area.width())
+                    .arg(area.height())
+                    .arg(area.x())
+                    .arg(area.y())
+                    .arg(layout.renderScale())
+                    .arg(layout.textureSize().width())
+                    .arg(layout.textureSize().height()));
+
+    m_span = std::make_unique<SpanSurface>(m_log);
+    connect(m_span.get(), &SpanSurface::shown, this, &Player::onFirstFrame);
+    connect(m_span.get(), &SpanSurface::closed, this, [this] {
+        if (!m_exiting && !m_closedTimer.isActive())
+            m_closedTimer.start();
+    });
+    // The daemon starts the wallpaper again with the new layout.
+    connect(m_span.get(), &SpanSurface::outputsChanged, this, [this] { fail(u"outputs changed"_s); });
+    QString error;
+    if (!m_span->start(layout, screens, m_engine.get(), this, m_profile, &error)) {
+        fail(error);
+        return false;
+    }
+    return true;
+}
+
+QString Player::target() const
+{
+    return m_options.span.isEmpty() ? m_options.output : u"span "_s + m_options.span.join(u',');
+}
+
 void Player::onFirstFrame()
 {
     disconnect(m_firstFrame);
     if (m_surfaceShown)
         return;  // already queued when disconnected
     m_surfaceShown = true;
-    m_log.write(u"surface shown, %1x%2"_s.arg(m_window->width()).arg(m_window->height()));
+    const QSize size = m_span ? m_span->layout().pageSize() : m_window->size();
+    m_log.write(u"surface shown, %1x%2"_s.arg(size.width()).arg(size.height()));
     if (m_options.remote || m_pageLoaded)
         markReady();
     armScreenshot();
@@ -273,7 +322,7 @@ void Player::markReady()
         return;
     m_ready = true;
     m_writer.loaded(true);
-    m_log.write(u"loaded %1 (%2) on %3"_s.arg(m_options.url.toString(), m_options.type, m_options.output));
+    m_log.write(u"loaded %1 (%2) on %3"_s.arg(m_options.url.toString(), m_options.type, target()));
     updateSuspended();
 }
 
@@ -382,7 +431,14 @@ void Player::updateSuspended()
     }
     m_suspended = suspended;
     m_log.write(suspended ? u"suspending"_s : u"resuming"_s);
+    // Span mode has no still frame: the slices keep the last frame rendered into the texture. Rendering stops
+    // before WallpaperView hides the view to freeze it, so that frame is never a black one; it starts again
+    // once the view is back.
+    if (m_span && suspended)
+        m_span->setRenderingPaused(true);
     emit suspendedChanged();
+    if (m_span && !suspended)
+        m_span->setRenderingPaused(false);
     updateAudio();
     if (!suspended) {
         // The values that changed while suspended, then the news that the page runs again.
@@ -674,10 +730,14 @@ void Player::takeScreenshot()
     if (!m_screenshot)
         return;
     const ScreenshotRequest request = *std::exchange(m_screenshot, std::nullopt);
-    // Grabs what the window shows: the page, or the still frame while suspended.
+    // Grabs what the window shows: the page, or the still frame while suspended. In span mode the page texture,
+    // which holds the last frame while suspended.
     QElapsedTimer took;
     took.start();
-    const QString error = saveScreenshot(m_window->grabWindow(), request);
+    QString error;
+    const QImage image = m_span ? m_span->grab(&error) : m_window->grabWindow();
+    if (error.isEmpty())
+        error = saveScreenshot(image, request);
     if (!error.isEmpty()) {
         screenshotFailed(request.fileName(), error);
         return;

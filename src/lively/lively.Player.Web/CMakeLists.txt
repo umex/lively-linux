@@ -46,16 +46,19 @@ lively_web_target_options(lively-player-web-core)
 qt_add_executable(lively-player-web
     main.cpp
     ConsoleLimiter.h ConsoleLimiter.cpp
+    LayerSurface.h LayerSurface.cpp
     PlayerLog.h PlayerLog.cpp
     PosixInput.h PosixInput.cpp
     Screenshot.h Screenshot.cpp
+    SliceItem.h SliceItem.cpp
+    SpanSurface.h SpanSurface.cpp
     WaylandProbe.h WaylandProbe.cpp
 )
 
 qt_add_qml_module(lively-player-web
     URI LivelyPlayerWeb
     VERSION 1.0
-    QML_FILES Wallpaper.qml
+    QML_FILES Wallpaper.qml WallpaperView.qml
     SOURCES Player.h Player.cpp
 )
 

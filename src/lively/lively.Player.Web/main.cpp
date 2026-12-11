@@ -1,5 +1,6 @@
 // lively-player-web: web wallpaper player. QtWebEngine (Chromium) renders a local page or an http(s) URL
-// into a wlr-layer-shell background surface on one Wayland output, through LayerShellQt. Speaks the player
+// into a wlr-layer-shell background surface on one Wayland output, through LayerShellQt, or across several
+// outputs (span mode, SpanSurface). Speaks the player
 // protocol (docs/ipc.md) on stdin/stdout.
 //
 // Exits 0 on cmd_close, stdin EOF, SIGTERM, SIGINT and when the compositor closes the surface; on a failure
@@ -14,6 +15,7 @@
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QQuickWindow>
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
 
 #include <csignal>
@@ -106,6 +108,15 @@ int main(int argc, char *argv[])
     QCoreApplication::setOrganizationName(u"lively-wallpaper"_s);
     // Before the application object: sets up context sharing and the graphics API for Chromium.
     QtWebEngineQuick::initialize();
+    if (!options.span.isEmpty()) {
+        // Span mode renders the page offscreen and samples it in one window per output, all through one QRhi
+        // and one OpenGL context (SpanSurface). A QRhi belongs to one thread, so every window must render on
+        // the GUI thread: the basic render loop. A loop chosen in the environment is left alone (for testing),
+        // as is QSG_RHI_BACKEND, which SpanSurface then refuses if it is not OpenGL.
+        if (qEnvironmentVariableIsEmpty("QSG_RENDER_LOOP"))
+            qputenv("QSG_RENDER_LOOP", "basic");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+    }
 
     // Qt and Chromium read their options from the command line; the player's own arguments are not for them.
     int qtArgc = 1;
