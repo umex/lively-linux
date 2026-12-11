@@ -320,8 +320,8 @@ namespace lively
             CancelPendingWrites();
             Close();
             StatusMessage = e.FolderPath == null
-                ? $"The wallpaper on {e.DisplayId} was closed."
-                : $"The wallpaper on {e.DisplayId} was replaced; customise the new one to change its properties.";
+                ? $"The wallpaper on {LibraryViewModel.DescribeDisplay(e.DisplayId)} was closed."
+                : $"The wallpaper on {LibraryViewModel.DescribeDisplay(e.DisplayId)} was replaced; customise the new one to change its properties.";
         }
 
         /// <summary>Takes the core's values into the items in place; items with a pending write keep theirs.</summary>

@@ -67,7 +67,7 @@ namespace lively
                     }
                 };
                 core.WallpaperChanged += (_, e) => this.post(() => OnWallpaperChanged(e));
-                core.Error += (_, e) => this.post(() => StatusMessage = $"Error on {e.DisplayId}: {e.Message}");
+                core.Error += (_, e) => this.post(() => StatusMessage = $"Error on {DescribeDisplay(e.DisplayId)}: {e.Message}");
                 core.DisplaysChanged += (_, _) => this.post(() => _ = ReloadDisplaysAsync());
                 core.PausedChanged += (_, paused) => this.post(() => IsPaused = paused);
                 core.WallpaperUpdated += (_, e) => this.post(() => OnWallpaperUpdated(e.FolderPath));
@@ -100,12 +100,16 @@ namespace lively
 
         private DisplayMonitor? _selectedDisplay;
         /// <summary>Target of Set/Close; null means the primary display.</summary>
+        /// <remarks>
+        /// Compared by reference: displays are equal by id, but a reload brings new instances (a span with a new bounding
+        /// box, a display with a new mode) that must replace the old one.
+        /// </remarks>
         public DisplayMonitor? SelectedDisplay
         {
             get { return _selectedDisplay; }
             set
             {
-                if (SetProperty(ref _selectedDisplay, value))
+                if (SetProperty(ref _selectedDisplay, value, ReferenceEqualityComparer.Instance))
                 {
                     NotifyCustomiseChanged();
                 }
@@ -312,7 +316,7 @@ namespace lively
                 NotifyCustomiseChanged();
                 StatusMessage = running.Count == 0
                     ? "Ready. Right-click a wallpaper and choose Set Wallpaper."
-                    : "Running: " + string.Join(", ", running.Select(x => $"\"{TitleOf(x.Value)}\" on {x.Key}"));
+                    : "Running: " + string.Join(", ", running.Select(x => $"\"{TitleOf(x.Value)}\" on {DescribeDisplay(x.Key)}"));
             }
             catch (Exception e)
             {
@@ -342,7 +346,7 @@ namespace lively
                 return;
             }
             var displayId = SelectedDisplay?.Id ?? string.Empty;
-            var target = displayId.Length == 0 ? "the primary display" : displayId;
+            var target = DescribeDisplay(displayId);
             StatusMessage = $"Setting \"{item.Title}\" on {target}...";
             try
             {
@@ -368,7 +372,7 @@ namespace lively
             try
             {
                 await core.CloseWallpaperAsync(displayId);
-                StatusMessage = $"Wallpaper closed on {(displayId.Length == 0 ? "the primary display" : displayId)}.";
+                StatusMessage = $"Wallpaper closed on {DescribeDisplay(displayId)}.";
             }
             catch (Exception e)
             {
@@ -547,10 +551,24 @@ namespace lively
             {
                 Displays.Add(d);
             }
+            if (displays.Count > 0)
+            {
+                // Built here from the real displays; the core does not list the span in GetDisplays.
+                Displays.Add(SpanDisplay.From(displays));
+            }
             SelectedDisplay = Displays.FirstOrDefault(x => x.Id == previous)
                 ?? Displays.FirstOrDefault(x => x.IsPrimary)
                 ?? Displays.FirstOrDefault();
         }
+
+        /// <summary>
+        /// A display id as the status texts name it: "the primary display" for the empty id, "all displays (span)" for
+        /// <see cref="DisplayMonitor.SpanId"/>, else the id itself.
+        /// </summary>
+        internal static string DescribeDisplay(string? id) =>
+            string.IsNullOrEmpty(id) ? "the primary display"
+            : id == DisplayMonitor.SpanId ? "all displays (span)"
+            : id;
 
         private void OnWallpaperChanged(CoreWallpaperChangedEventArgs e)
         {
@@ -558,12 +576,12 @@ namespace lively
             if (e.FolderPath == null)
             {
                 running.Remove(e.DisplayId);
-                StatusMessage = $"Wallpaper closed on {e.DisplayId}.";
+                StatusMessage = $"Wallpaper closed on {DescribeDisplay(e.DisplayId)}.";
             }
             else
             {
                 running[e.DisplayId] = e.FolderPath;
-                StatusMessage = $"\"{TitleOf(e.FolderPath)}\" is running on {e.DisplayId}.";
+                StatusMessage = $"\"{TitleOf(e.FolderPath)}\" is running on {DescribeDisplay(e.DisplayId)}.";
             }
             OnPropertyChanged(nameof(RunningWallpapers));
             NotifyCustomiseChanged();

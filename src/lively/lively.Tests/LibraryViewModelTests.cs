@@ -63,7 +63,7 @@ public sealed class LibraryViewModelTests : IDisposable
 
         Assert.True(core.Connected);
         Assert.True(vm.IsCoreAvailable);
-        Assert.Equal(["DP-1", "DP-2"], vm.Displays.Select(x => x.Id));
+        Assert.Equal(["DP-1", "DP-2", DisplayMonitor.SpanId], vm.Displays.Select(x => x.Id));
         Assert.Equal("DP-2", vm.SelectedDisplay?.Id);
         Assert.Equal("/somewhere", vm.RunningWallpapers["DP-1"]);
         Assert.Equal("Running: \"/somewhere\" on DP-1", vm.StatusMessage);
@@ -634,14 +634,114 @@ public sealed class LibraryViewModelTests : IDisposable
         core.Displays = [new DisplayMonitor { Id = "HDMI-A-1", IsPrimary = true }, new DisplayMonitor { Id = "DP-1" }];
         core.RaiseDisplaysChanged();
 
-        await Wait.UntilAsync(() => vm.Displays.Count == 2 && vm.Displays[0].Id == "HDMI-A-1", "displays reloaded");
+        await Wait.UntilAsync(() => vm.Displays.Count == 3 && vm.Displays[0].Id == "HDMI-A-1", "displays reloaded");
         Assert.Equal("DP-1", vm.SelectedDisplay?.Id);
 
         core.Displays = [new DisplayMonitor { Id = "HDMI-A-1", IsPrimary = true }];
         core.RaiseDisplaysChanged();
 
-        await Wait.UntilAsync(() => vm.Displays.Count == 1, "displays reloaded");
+        await Wait.UntilAsync(() => vm.Displays.Count == 2, "displays reloaded");
         Assert.Equal("HDMI-A-1", vm.SelectedDisplay?.Id);
+    }
+
+    [Fact]
+    public async Task Displays_EndWithSpanEntry()
+    {
+        var vm = await CreateConnectedAsync();
+
+        Assert.Equal(3, vm.Displays.Count);
+        var span = Assert.IsType<SpanDisplay>(vm.Displays[^1]);
+        Assert.Equal(DisplayMonitor.SpanId, span.Id);
+        Assert.Equal((0, 0, 4480, 1440), (span.X, span.Y, span.Width, span.Height));
+        Assert.Equal("All displays (span, 4480x1440)", span.DisplayName);
+        Assert.False(span.IsPrimary);
+        Assert.Equal("DP-2", vm.SelectedDisplay?.Id);
+    }
+
+    [Fact]
+    public async Task Displays_WithoutDisplays_HaveNoSpanEntry()
+    {
+        core.Displays = [];
+
+        var vm = await CreateConnectedAsync();
+
+        Assert.Empty(vm.Displays);
+        Assert.Null(vm.SelectedDisplay);
+    }
+
+    [Fact]
+    public async Task SetWallpaper_OnSpan_CallsCoreWithSpanId()
+    {
+        var vm = await CreateConnectedAsync();
+        vm.SelectedDisplay = vm.Displays.Single(x => x.Id == DisplayMonitor.SpanId);
+        var item = vm.LibraryItems[0];
+
+        await vm.SetWallpaperCommand.ExecuteAsync(item);
+
+        Assert.Equal([("SetWallpaper", item.LivelyInfoFolderPath, DisplayMonitor.SpanId)], core.Calls);
+        Assert.Equal("\"Rain\" is running on all displays (span).", vm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task CloseWallpaper_OnSpan_CallsCoreWithSpanId()
+    {
+        var vm = await CreateConnectedAsync();
+        vm.SelectedDisplay = vm.Displays.Single(x => x.Id == DisplayMonitor.SpanId);
+
+        await vm.CloseWallpaperCommand.ExecuteAsync(null);
+
+        Assert.Equal([("CloseWallpaper", DisplayMonitor.SpanId, "")], core.Calls);
+        Assert.Equal("Wallpaper closed on all displays (span).", vm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task WallpaperChanged_OnSpan_UpdatesRunningAndStatus()
+    {
+        var (vm, props, _) = await CreateWithPropertiesAsync();
+        core.Properties[DisplayMonitor.SpanId] = core.Properties["DP-1"];
+        vm.SelectedDisplay = vm.Displays.Single(x => x.Id == DisplayMonitor.SpanId);
+        Assert.False(vm.CustomiseSelectedCommand.CanExecute(props));
+        Assert.False(vm.CustomiseRunningCommand.CanExecute(null));
+
+        core.RaiseWallpaperChanged(DisplayMonitor.SpanId, props.LivelyInfoFolderPath);
+
+        Assert.Equal(props.LivelyInfoFolderPath, vm.RunningWallpapers[DisplayMonitor.SpanId]);
+        Assert.Equal("\"Props\" is running on all displays (span).", vm.StatusMessage);
+        Assert.True(vm.CustomiseSelectedCommand.CanExecute(props));
+        Assert.True(vm.CustomiseRunningCommand.CanExecute(null));
+
+        await vm.CustomiseRunningCommand.ExecuteAsync(null);
+
+        Assert.True(vm.Properties!.IsOpen, vm.Properties.StatusMessage);
+        Assert.Equal(DisplayMonitor.SpanId, vm.Properties.DisplayId);
+        Assert.Contains(("GetWallpaperProperties", DisplayMonitor.SpanId, ""), core.Calls);
+
+        core.RaiseWallpaperChanged(DisplayMonitor.SpanId, null);
+
+        Assert.False(vm.RunningWallpapers.ContainsKey(DisplayMonitor.SpanId));
+        Assert.Equal("Wallpaper closed on all displays (span).", vm.StatusMessage);
+        Assert.False(vm.CustomiseRunningCommand.CanExecute(null));
+        Assert.False(vm.Properties.IsOpen);
+    }
+
+    [Fact]
+    public async Task DisplaysChanged_KeepsSpanSelected()
+    {
+        var vm = await CreateConnectedAsync();
+        vm.SelectedDisplay = vm.Displays.Single(x => x.Id == DisplayMonitor.SpanId);
+
+        core.Displays =
+        [
+            new DisplayMonitor { Id = "HDMI-A-1", Width = 1920, Height = 1080, IsPrimary = true },
+            new DisplayMonitor { Id = "DP-1", Width = 3840, Height = 2160, X = 1920, Scale = 2 },
+        ];
+        core.RaiseDisplaysChanged();
+
+        await Wait.UntilAsync(() => vm.Displays.Count == 3 && vm.Displays[0].Id == "HDMI-A-1", "displays reloaded");
+        Assert.Same(vm.Displays[^1], vm.SelectedDisplay);
+        Assert.Equal(DisplayMonitor.SpanId, vm.SelectedDisplay?.Id);
+        Assert.Equal((3840, 1080), (vm.SelectedDisplay!.Width, vm.SelectedDisplay.Height));
+        Assert.Equal("All displays (span, 3840x1080)", vm.SelectedDisplay.DisplayName);
     }
 
     private async Task<(LibraryViewModel Vm, LibraryModel Props, LibraryModel Rain)> CreateWithPropertiesAsync()
