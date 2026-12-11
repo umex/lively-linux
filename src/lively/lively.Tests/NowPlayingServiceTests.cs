@@ -175,9 +175,27 @@ public sealed class NowPlayingServiceTests : IAsyncLifetime
 
         await WaitForLastTitleAsync(player, "Q");
 
-        await player2.SetStatusAsync("Paused");
         await player1.SetStatusAsync("Playing");
         await WaitForLastTitleAsync(player, "P");
+        await player1.SetStatusAsync("Paused");
+        await WaitForLastTitleAsync(player, "Q");
+    }
+
+    [DBusFact]
+    public async Task PausedPlayersGiveNothing()
+    {
+        var player1 = await StartPlayerAsync("player1");
+        var player2 = await StartPlayerAsync("player2");
+        await player1.SetTrackAsync("P", "Band");
+        await player1.SetStatusAsync("Paused");
+        await player2.SetTrackAsync("Q", "Band");
+        await player2.SetStatusAsync("Playing");
+        var player = await SetWallpaperAsync(wanting, "DP-1");
+        await WaitForLastTitleAsync(player, "Q");
+
+        await player2.SetStatusAsync("Paused");
+
+        await Wait.UntilAsync(() => NowPlaying(player) is [.., { Info: null }], "a message without a track after the last player paused");
     }
 
     [DBusFact]
