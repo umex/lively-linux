@@ -1,11 +1,12 @@
 // Unit tests of lively-player-web's Qt Core-only helpers (AudioSpectrum, Options, PageScript, LivelyProperties,
-// Protocol).
+// Protocol, SpanLayout).
 
 #include "AudioSpectrum.h"
 #include "LivelyProperties.h"
 #include "Options.h"
 #include "PageScript.h"
 #include "Protocol.h"
+#include "SpanLayout.h"
 
 #include <QDir>
 #include <QFile>
@@ -87,6 +88,16 @@ double toneValue(double amplitude)
     return magnitude / 4.0;
 }
 
+// The user's three monitors: two 1440p side by side and a 1080p to their right, centred vertically.
+QList<SpanOutput> threeOutputs()
+{
+    return {
+        {u"DP-1"_s, QRect(0, 0, 2560, 1440), 1.0},
+        {u"DP-3"_s, QRect(2560, 0, 2560, 1440), 1.0},
+        {u"DP-2"_s, QRect(5120, 360, 1920, 1080), 1.0},
+    };
+}
+
 bool near(float actual, float expected, float tolerance)
 {
     return std::abs(actual - expected) < tolerance;
@@ -130,6 +141,18 @@ private slots:
     void options_audioBadValueIsFalse();
     void options_nowPlayingBareIsTrue();
     void options_nowPlayingFalse();
+    void options_spanList();
+    void options_spanAllowsMissingOutput();
+    void options_spanEmptyNameIsError();
+    void options_spanRepeatedNameIsError();
+    void options_spanTrimsSpaces();
+
+    void spanLayout_threeOutputsOneOffset();
+    void spanLayout_negativeOrigin();
+    void spanLayout_mixedDpr();
+    void spanLayout_toPageMapsOffsets();
+    void spanLayout_emptyIsInvalid();
+    void spanLayout_unknownNameIsIdentity();
 
     void fft_matchesNaiveDft();
     void spectrum_silenceIsZero();
@@ -520,6 +543,151 @@ void TestPlayerWeb::options_nowPlayingFalse()
         QVERIFY2(!o.nowPlaying, qPrintable(value));
         QVERIFY(o.warnings.isEmpty());
     }
+}
+
+void TestPlayerWeb::options_spanList()
+{
+    QVERIFY(parseWith({}).span.isEmpty());
+
+    // As the daemon launches a span wallpaper.
+    const Options o = parseWith({u"--wallpaper-span"_s, u"DP-1,DP-3,DP-2"_s, u"--wallpaper-display"_s, u"span"_s,
+                                 u"--wallpaper-geometry"_s, u"7040x1440"_s});
+    QVERIFY2(o.error.isEmpty(), qPrintable(o.error));
+    QCOMPARE(o.span, (QStringList{u"DP-1"_s, u"DP-3"_s, u"DP-2"_s}));
+    QCOMPARE(o.geometry, QSize(7040, 1440));
+    QVERIFY(o.warnings.isEmpty());
+
+    // One name is a span of one output.
+    QCOMPARE(parseWith({u"--wallpaper-span"_s, u"DP-1"_s}).span, QStringList{u"DP-1"_s});
+}
+
+void TestPlayerWeb::options_spanAllowsMissingOutput()
+{
+    const Options o = Options::parse(
+        {u"--wallpaper-url"_s, u"/tmp/page/index.html"_s, u"--wallpaper-span"_s, u"DP-1,DP-2"_s});
+    QVERIFY2(o.error.isEmpty(), qPrintable(o.error));
+    QVERIFY(o.output.isEmpty());
+    QCOMPARE(o.span, (QStringList{u"DP-1"_s, u"DP-2"_s}));
+
+    // Without a span the output is still required.
+    QCOMPARE(Options::parse({u"--wallpaper-url"_s, u"/tmp/page/index.html"_s}).error,
+             u"missing --wallpaper-output and --wallpaper-display"_s);
+}
+
+void TestPlayerWeb::options_spanEmptyNameIsError()
+{
+    for (const QString &value : {u"DP-1,,DP-2"_s, u"DP-1,DP-2,"_s, u",DP-1"_s, u"DP-1, ,DP-2"_s, u" "_s}) {
+        const Options o = parseWith({u"--wallpaper-span"_s, value});
+        QCOMPARE(o.error,
+                 u"invalid --wallpaper-span \"%1\", expected output names separated by commas"_s.arg(value));
+        QVERIFY(o.span.isEmpty());
+    }
+
+    // No value: last, or followed by another option.
+    QCOMPARE(parseWith({u"--wallpaper-span"_s}).error,
+             u"invalid --wallpaper-span \"\", expected output names separated by commas"_s);
+    QVERIFY(!parseWith({u"--wallpaper-span"_s, u"--wallpaper-volume"_s, u"40"_s}).error.isEmpty());
+}
+
+void TestPlayerWeb::options_spanRepeatedNameIsError()
+{
+    const Options o = parseWith({u"--wallpaper-span"_s, u"DP-1,DP-2,DP-1"_s});
+    QVERIFY2(o.error.startsWith(u"invalid --wallpaper-span \"DP-1,DP-2,DP-1\""_s), qPrintable(o.error));
+    QVERIFY2(o.error.contains(u"\"DP-1\""_s), qPrintable(o.error));
+    QVERIFY(o.span.isEmpty());
+
+    // Repeated once trimmed.
+    QVERIFY(!parseWith({u"--wallpaper-span"_s, u"DP-1, DP-1"_s}).error.isEmpty());
+}
+
+void TestPlayerWeb::options_spanTrimsSpaces()
+{
+    const Options o = parseWith({u"--wallpaper-span"_s, u" DP-1 ,DP-3,\tDP-2 "_s});
+    QVERIFY2(o.error.isEmpty(), qPrintable(o.error));
+    QCOMPARE(o.span, (QStringList{u"DP-1"_s, u"DP-3"_s, u"DP-2"_s}));
+}
+
+void TestPlayerWeb::spanLayout_threeOutputsOneOffset()
+{
+    const SpanLayout layout = SpanLayout::fromOutputs(threeOutputs());
+    QVERIFY(layout.isValid());
+    QCOMPARE(layout.outputs().size(), 3);
+    QCOMPARE(layout.outputs()[2].name, u"DP-2"_s);
+    QCOMPARE(layout.unionRect(), QRect(0, 0, 7040, 1440));
+    QCOMPARE(layout.pageSize(), QSize(7040, 1440));
+    QCOMPARE(layout.renderScale(), 1.0);
+    QCOMPARE(layout.textureSize(), QSize(7040, 1440));
+    QCOMPARE(layout.indexOf(u"DP-3"_s), 1);
+    QCOMPARE(layout.sourceRect(u"DP-1"_s), QRectF(0, 0, 2560, 1440));
+    QCOMPARE(layout.sourceRect(u"DP-3"_s), QRectF(2560, 0, 2560, 1440));
+    QCOMPARE(layout.sourceRect(u"DP-2"_s), QRectF(5120, 360, 1920, 1080));
+}
+
+void TestPlayerWeb::spanLayout_negativeOrigin()
+{
+    // An output left of the primary one starts at a negative x; the page starts at its left edge.
+    const SpanLayout layout = SpanLayout::fromOutputs({
+        {u"HDMI-A-1"_s, QRect(-1920, 0, 1920, 1080), 1.0},
+        {u"DP-1"_s, QRect(0, 0, 2560, 1440), 1.0},
+    });
+    QVERIFY(layout.isValid());
+    QCOMPARE(layout.unionRect(), QRect(-1920, 0, 4480, 1440));
+    QCOMPARE(layout.pageSize(), QSize(4480, 1440));
+    QCOMPARE(layout.sourceRect(u"HDMI-A-1"_s), QRectF(0, 0, 1920, 1080));
+    QCOMPARE(layout.sourceRect(u"DP-1"_s), QRectF(1920, 0, 2560, 1440));
+    QCOMPARE(layout.toPage(u"HDMI-A-1"_s, QPointF(5, 6)), QPointF(5, 6));
+    QCOMPARE(layout.toPage(u"DP-1"_s, QPointF(5, 6)), QPointF(1925, 6));
+}
+
+void TestPlayerWeb::spanLayout_mixedDpr()
+{
+    // A 4K panel at scale 2 (1920x1080 logical) next to a 1440p at scale 1: the page renders at 2, so the 4K
+    // panel gets a texel per device pixel and the 1440p a downscaled slice.
+    const SpanLayout layout = SpanLayout::fromOutputs({
+        {u"eDP-1"_s, QRect(0, 0, 1920, 1080), 2.0},
+        {u"DP-1"_s, QRect(1920, 0, 2560, 1440), 1.0},
+    });
+    QCOMPARE(layout.pageSize(), QSize(4480, 1440));
+    QCOMPARE(layout.renderScale(), 2.0);
+    QCOMPARE(layout.textureSize(), layout.pageSize() * 2);
+    QCOMPARE(layout.sourceRect(u"eDP-1"_s), QRectF(0, 0, 3840, 2160));
+    QCOMPARE(layout.sourceRect(u"DP-1"_s), QRectF(3840, 0, 5120, 2880));
+    // Mouse positions stay logical.
+    QCOMPARE(layout.toPage(u"DP-1"_s, QPointF(10, 20)), QPointF(1930, 20));
+
+    // A fractional ratio rounds the texture up, so the last row and column are not cut off.
+    const SpanLayout fractional = SpanLayout::fromOutputs({{u"DP-1"_s, QRect(0, 0, 1001, 1001), 1.5}});
+    QCOMPARE(fractional.textureSize(), QSize(1502, 1502));
+
+    // Ratios below 1 do not shrink the page.
+    QCOMPARE(SpanLayout::fromOutputs({{u"DP-1"_s, QRect(0, 0, 100, 100), 0.5}}).renderScale(), 1.0);
+}
+
+void TestPlayerWeb::spanLayout_toPageMapsOffsets()
+{
+    const SpanLayout layout = SpanLayout::fromOutputs(threeOutputs());
+    QCOMPARE(layout.toPage(u"DP-1"_s, QPointF(10, 20)), QPointF(10, 20));
+    QCOMPARE(layout.toPage(u"DP-3"_s, QPointF(10, 20)), QPointF(2570, 20));
+    QCOMPARE(layout.toPage(u"DP-2"_s, QPointF(10, 20)), QPointF(5130, 380));
+    QCOMPARE(layout.toPage(u"DP-2"_s, QPointF(0.5, 0.25)), QPointF(5120.5, 360.25));
+}
+
+void TestPlayerWeb::spanLayout_emptyIsInvalid()
+{
+    QVERIFY(!SpanLayout().isValid());
+    const SpanLayout layout = SpanLayout::fromOutputs({});
+    QVERIFY(!layout.isValid());
+    QVERIFY(layout.outputs().isEmpty());
+    QVERIFY(layout.pageSize().isEmpty());
+    QVERIFY(!SpanLayout::fromOutputs({{u"DP-1"_s, QRect(), 1.0}}).isValid());
+}
+
+void TestPlayerWeb::spanLayout_unknownNameIsIdentity()
+{
+    const SpanLayout layout = SpanLayout::fromOutputs(threeOutputs());
+    QCOMPARE(layout.indexOf(u"HDMI-A-1"_s), -1);
+    QCOMPARE(layout.toPage(u"HDMI-A-1"_s, QPointF(10, 20)), QPointF(10, 20));
+    QVERIFY(layout.sourceRect(u"HDMI-A-1"_s).isEmpty());
 }
 
 void TestPlayerWeb::fft_matchesNaiveDft()

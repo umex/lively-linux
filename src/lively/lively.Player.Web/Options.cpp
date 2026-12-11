@@ -30,6 +30,27 @@ bool parseBool(const QString &option, const QString &text, QStringList &warnings
     return false;
 }
 
+// The output names of --wallpaper-span, separated by commas. An empty name (no value, ",," or a comma at either
+// end) or a repeated one is an error, as the daemon never sends either and guessing would put the slices of the
+// page on the wrong outputs.
+QStringList parseSpan(const QString &text, QString &error)
+{
+    QStringList names;
+    for (const QString &part : text.split(u',')) {
+        const QString name = part.trimmed();
+        if (name.isEmpty()) {
+            error = u"invalid --wallpaper-span \"%1\", expected output names separated by commas"_s.arg(text);
+            return {};
+        }
+        if (names.contains(name)) {
+            error = u"invalid --wallpaper-span \"%1\", output \"%2\" is named twice"_s.arg(text, name);
+            return {};
+        }
+        names << name;
+    }
+    return names;
+}
+
 }  // namespace
 
 Options Options::parse(const QStringList &args)
@@ -37,6 +58,8 @@ Options Options::parse(const QStringList &args)
     Options o;
     QString geometry;
     bool haveGeometry = false;
+    QString span;
+    bool haveSpan = false;
     for (qsizetype i = 0; i < args.size(); ++i) {
         const QString &arg = args[i];
         auto value = [&]() -> QString {
@@ -67,6 +90,9 @@ Options Options::parse(const QStringList &args)
             o.backend = value();
         } else if (arg == u"--wallpaper-output"_s) {
             o.output = value();
+        } else if (arg == u"--wallpaper-span"_s) {
+            span = value();
+            haveSpan = true;
         } else if (arg == u"--wallpaper-desktop"_s) {
             o.desktop = value();
         } else if (arg == u"--wallpaper-property"_s) {
@@ -103,11 +129,19 @@ Options Options::parse(const QStringList &args)
         }
     }
 
+    if (haveSpan) {
+        o.span = parseSpan(span, o.error);
+        if (!o.error.isEmpty())
+            return o;
+    }
+
     if (o.source.isEmpty()) {
         o.error = u"missing --wallpaper-url"_s;
         return o;
     }
-    if (o.output.isEmpty()) {
+    // In span mode the outputs come from --wallpaper-span; --wallpaper-output and --wallpaper-display are kept
+    // as given (the daemon passes --wallpaper-display span) but name no output.
+    if (o.span.isEmpty() && o.output.isEmpty()) {
         o.error = u"missing --wallpaper-output and --wallpaper-display"_s;
         return o;
     }
