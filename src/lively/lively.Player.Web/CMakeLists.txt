@@ -37,6 +37,7 @@ qt_add_library(lively-player-web-core STATIC
     Options.h Options.cpp
     PageScript.h PageScript.cpp
     Protocol.h Protocol.cpp
+    SpanLayout.h SpanLayout.cpp
 )
 target_include_directories(lively-player-web-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(lively-player-web-core PUBLIC Qt6::Core)
