@@ -20,6 +20,7 @@ class QQuickItem;
 class QQuickRenderControl;
 class QQuickWindow;
 class QScreen;
+class SliceInput;
 class SliceItem;
 
 // Span mode: one page shown across several outputs. The page (WallpaperView.qml) lives in an offscreen
@@ -32,6 +33,13 @@ class SliceItem;
 // same GL context it is rendered in. The texture is a native GL texture rather than a QRhiTexture, as the QRhi
 // headers are not part of the public Qt development packages on every distribution (Fedora ships them in
 // qt6-qtbase-private-devel).
+//
+// Pointer input reaches the slice windows; SliceInput forwards it to the page window.
+//
+// Test aid: with the environment variable LIVELY_WEB_INPUT_TEST set, 3 s after shown() a synthetic Enter at 0,20
+// and a mouse move (no button) to 10,20 are sent to the slice window of the last output, and one second later a
+// left press and release at 10,20 and a Leave, so a test can check the page coordinates they arrive at without
+// touching the user's pointer.
 class SpanSurface : public QObject
 {
     Q_OBJECT
@@ -81,6 +89,7 @@ private:
     bool makeCurrent();
     void scheduleFrame();
     void renderFrame();
+    void sendTestInput();
 
     PlayerLog &m_log;
     SpanLayout m_layout;
@@ -89,6 +98,7 @@ private:
     std::unique_ptr<QQuickWindow> m_pageWindow;
     std::unique_ptr<QQuickItem> m_view;
     std::vector<Slice> m_slices;
+    SliceInput *m_input = nullptr;  // a child of this
     QOpenGLContext *m_context = nullptr;  // the render control's QRhi's
     QOffscreenSurface m_surface;          // to make m_context current outside a frame
     uint m_texture = 0;

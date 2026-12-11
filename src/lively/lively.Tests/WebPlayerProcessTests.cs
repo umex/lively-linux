@@ -168,6 +168,115 @@ public sealed class WebPlayerProcessTests : IDisposable
     }
 
     [WebPlayerFact]
+    public async Task SpansAllOutputs()
+    {
+        // One page across every output of the desktop (a span of one with a single display).
+        var displays = WaylandOutputEnumerator.Enumerate();
+        Assert.NotEmpty(displays);
+        var span = SpanDisplay.From(displays);
+        var log = LogPath(span);
+        Assert.EndsWith("player-web-span.log", log);
+        using var player = Create(WebModel(), span);
+        var args = player.Launch.Arguments.ToList();
+        Assert.Equal(string.Join(",", displays.Select(d => d.Id)), args[args.IndexOf("--wallpaper-span") + 1]);
+        var console = new ConsoleRecorder(player);
+        var shots = new ConcurrentQueue<LivelyMessageScreenshot>();
+        player.MessageReceived += (_, m) =>
+        {
+            if (m is LivelyMessageScreenshot shot)
+            {
+                shots.Enqueue(shot);
+            }
+        };
+        bool LogHas(string text) => ReadLog(log).Contains(text, StringComparison.Ordinal);
+        try
+        {
+            await player.ShowAsync();
+            Assert.True(player.IsLoaded);
+            console.WaitFor(m => m.Any(x => x.StartsWith("WebGL: webgl", StringComparison.Ordinal)), "WebGL probe reported.");
+            console.WaitFor(WallpaperFixture.WebPageReadyMessage);
+            Assert.True(LogHas("surface shown, "), "the surface was shown. Log: " + ReadLog(log));
+            foreach (var display in displays)
+            {
+                Assert.True(LogHas($"slice {display.Id} shown"), $"a slice on {display.Id}. Log: " + ReadLog(log));
+            }
+
+            // The screenshot is the whole page, not one output.
+            var file = tmp.Combine("span.jpg");
+            player.SendMessage(new LivelyScreenshotCmd { Format = ScreenshotFormat.jpeg, FilePath = file, Delay = 250, Width = 480 });
+            Wait.Until(() => !shots.IsEmpty, "msg_screenshot. Log: " + ReadLog(log));
+            var answer = Assert.Single(shots);
+            Assert.True(answer.Success, "screenshot failed. Log: " + ReadLog(log));
+            var (width, height) = JpegSize(File.ReadAllBytes(file));
+            Assert.Equal(480, width);
+            Assert.InRange(height, 480 * span.Height / span.Width - 1, 480 * span.Height / span.Width + 1);
+
+            player.Pause();
+            player.Play();
+            console.WaitFor("received cmd_resume");
+            Assert.Contains("received cmd_suspend", console.Messages);
+            Wait.Until(() => LogHas("rendering paused") && LogHas("rendering resumed"), "rendering paused and resumed. Log: " + ReadLog(log));
+            Assert.False(player.IsExited, "still running after the commands; log: " + ReadLog(log));
+
+            await player.CloseAsync();
+            Assert.True(player.IsExited);
+            Assert.True(player.ExitCode == 0, $"exit code {player.ExitCode}; log: {ReadLog(log)}");
+        }
+        finally
+        {
+            player.Terminate();
+        }
+        Assert.True(Directory.Exists(Path.Combine(options.WebProfileDirectory, DisplayMonitor.SpanId)), "the span's own profile");
+        AssertHomeUntouched();
+    }
+
+    [WebPlayerFact]
+    public async Task SpanMapsMouseToThePage()
+    {
+        // The player's input test aid (LIVELY_WEB_INPUT_TEST) sends a synthetic move to 10,20 and a click there to
+        // the slice window of the last output; the page must get them at that point of the page. The user's
+        // pointer is not touched.
+        var displays = WaylandOutputEnumerator.Enumerate();
+        Assert.NotEmpty(displays);
+        var span = SpanDisplay.From(displays);
+        var last = displays[^1];
+        var x = last.X - span.X + 10;
+        var y = last.Y - span.Y + 20;
+        var log = LogPath(span);
+        var model = LibraryScanner.ScanFolder(WallpaperFixture.CreateWebMouseLogger(tmp, "mouse", "Mouse", x, y))!;
+        using var player = Create(model, span);
+        var console = new ConsoleRecorder(player);
+        try
+        {
+            // The player inherits the test process's environment when it starts.
+            Environment.SetEnvironmentVariable("LIVELY_WEB_INPUT_TEST", "1");
+            try
+            {
+                await player.ShowAsync();
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("LIVELY_WEB_INPUT_TEST", null);
+            }
+            console.WaitFor(WallpaperFixture.WebPageReadyMessage);
+            Assert.Contains($"input test: synthetic mouse events at 10,20 on {last.Id}", ReadLog(log));
+
+            // Page console lines arrive as "console info: <text> (<source>:<line>)".
+            foreach (var type in new[] { "mousemove", "mousedown", "mouseup" })
+            {
+                console.WaitFor($"console info: mouse {type} {x} {y} (");
+            }
+            Assert.Contains("input: forwarding mouse events from ", ReadLog(log));
+            Assert.False(player.IsExited, "still running; log: " + ReadLog(log));
+        }
+        finally
+        {
+            player.Terminate();
+        }
+        AssertHomeUntouched();
+    }
+
+    [WebPlayerFact]
     public async Task MediaPlaysAgainAfterSuspendAndResume()
     {
         // Chromium pauses the <audio>/<video> elements of a frozen page and leaves them paused; the player plays

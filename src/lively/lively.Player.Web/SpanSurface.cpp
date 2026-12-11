@@ -2,10 +2,13 @@
 
 #include "LayerSurface.h"
 #include "PlayerLog.h"
+#include "SliceInput.h"
 #include "SliceItem.h"
 
 #include <QCoreApplication>
+#include <QEnterEvent>
 #include <QGuiApplication>
+#include <QMouseEvent>
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
 #include <QQmlComponent>
@@ -59,10 +62,14 @@ SpanSurface::~SpanSurface()
     // Deleting the page changes the scene; nothing may render any more.
     m_paused = true;
     m_frameTimer.stop();
-    // Hiding a window as it is destroyed is not the compositor closing it.
+    // Hiding a window as it is destroyed is not the compositor closing it, and the pointer leaving it is nothing
+    // the page needs to see.
     for (Slice &slice : m_slices) {
-        if (slice.window)
-            disconnect(slice.window.get(), nullptr, this, nullptr);
+        if (!slice.window)
+            continue;
+        disconnect(slice.window.get(), nullptr, this, nullptr);
+        if (m_input)
+            m_input->unwatch(slice.window.get());
     }
     // The page goes first, as in QQuickWidget, while the render control can still clean up its nodes. It must
     // also go before the slice windows: the GL context is shared, so the page's textures may have been made in
@@ -156,10 +163,13 @@ bool SpanSurface::start(const SpanLayout &layout, const QList<QScreen *> &screen
     // The texture starts undefined; one frame before the page has anything paints it black.
     renderFrame();
 
+    m_input = new SliceInput(m_log, layout, m_pageWindow.get(), this);
     for (qsizetype i = 0; i < screens.size(); ++i) {
         if (!createSlice(i, screens[i], error))
             return false;
     }
+    if (qEnvironmentVariableIsSet("LIVELY_WEB_INPUT_TEST"))
+        connect(this, &SpanSurface::shown, this, &SpanSurface::sendTestInput);
 
     connect(qGuiApp, &QGuiApplication::screenAdded, this, [this](QScreen *screen) {
         m_log.write(u"output %1 added"_s.arg(screen->name()));
@@ -228,6 +238,7 @@ bool SpanSurface::createSlice(qsizetype index, QScreen *screen, QString *error)
     window->setScreen(screen);
     window->resize(screen->size());
     configureWallpaperLayer(window, screen);
+    m_input->watch(window, output.name);
 
     slice.item = new SliceItem(output.name, m_layout.sourceRect(output.name), window->contentItem());
     slice.item->setSize(window->size());
@@ -328,6 +339,35 @@ void SpanSurface::renderFrame()
     // The slice windows render on their own, paced by the compositor's frame callbacks.
     for (const Slice &slice : m_slices)
         slice.item->update();
+}
+
+void SpanSurface::sendTestInput()
+{
+    // Test aid (LIVELY_WEB_INPUT_TEST), see the class comment. Sent to the slice window, as the compositor's
+    // events are, so SliceInput forwards them like real ones.
+    QQuickWindow *window = m_slices.back().window.get();
+    const QPointF point(10, 20);
+    m_log.write(u"input test: synthetic mouse events at 10,20 on %1"_s.arg(m_slices.back().item->outputName()));
+    QTimer::singleShot(3000, this, [window, point] {
+        // As from the compositor, the pointer enters (at the left edge) before it moves: QtWebEngine makes a
+        // mousemove only of a hover move to a new position, not of the hover enter that comes first.
+        const QPointF edge(0, point.y());
+        QEnterEvent enter(edge, edge, window->mapToGlobal(edge));
+        QCoreApplication::sendEvent(window, &enter);
+        QMouseEvent move(QEvent::MouseMove, point, point, window->mapToGlobal(point), Qt::NoButton, Qt::NoButton,
+                         Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &move);
+    });
+    QTimer::singleShot(4000, this, [window, point] {
+        QMouseEvent press(QEvent::MouseButtonPress, point, point, window->mapToGlobal(point), Qt::LeftButton,
+                          Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &press);
+        QMouseEvent release(QEvent::MouseButtonRelease, point, point, window->mapToGlobal(point), Qt::LeftButton,
+                            Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &release);
+        QEvent leave(QEvent::Leave);
+        QCoreApplication::sendEvent(window, &leave);
+    });
 }
 
 QImage SpanSurface::grab(QString *error)

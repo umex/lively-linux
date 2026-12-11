@@ -128,6 +128,52 @@ public static class WallpaperFixture
         return dir;
     }
 
+    /// <summary>
+    /// Writes a web wallpaper folder (LivelyInfo.json without a thumbnail, index.html) and returns its path. The page
+    /// logs <c>mouse &lt;type&gt; &lt;clientX&gt; &lt;clientY&gt;</c> for every mousedown and mouseup, and for a mousemove
+    /// only when it is at <paramref name="x"/>, <paramref name="y"/>, so the user's own pointer moving over the
+    /// desktop cannot flood the player's console limit. Logs <see cref="WebPageReadyMessage"/> once after its first
+    /// frame.
+    /// </summary>
+    public static string CreateWebMouseLogger(TempDirectory root, string folderName, string title, int x, int y)
+    {
+        var dir = CreateWeb(root, folderName, title);
+        File.WriteAllText(Path.Combine(dir, "index.html"), MousePage
+            .Replace("EXPECTED_X", x.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("EXPECTED_Y", y.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal));
+        return dir;
+    }
+
+    private const string MousePage = """
+        <!doctype html>
+        <html>
+        <head>
+        <meta charset="utf-8">
+        <title>lively mouse test page</title>
+        <style>html, body { margin: 0; height: 100%; background: #000; }</style>
+        </head>
+        <body>
+        <script>
+        const log = e => console.log('mouse ' + e.type + ' ' + e.clientX + ' ' + e.clientY);
+        addEventListener('mousedown', log);
+        addEventListener('mouseup', log);
+        addEventListener('mousemove', e => {
+          if (e.clientX === EXPECTED_X && e.clientY === EXPECTED_Y) log(e);
+        });
+        let logged = false;
+        function frame() {
+          if (!logged) {
+            logged = true;
+            console.log('fixture page drawing');
+          }
+          requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+        </script>
+        </body>
+        </html>
+        """;
+
     // Few console lines per load: the player forwards at most 20 at once, then 5 per second.
     private const string AudioPage = """
         <!doctype html>

@@ -50,6 +50,7 @@ qt_add_executable(lively-player-web
     PlayerLog.h PlayerLog.cpp
     PosixInput.h PosixInput.cpp
     Screenshot.h Screenshot.cpp
+    SliceInput.h SliceInput.cpp
     SliceItem.h SliceItem.cpp
     SpanSurface.h SpanSurface.cpp
     WaylandProbe.h WaylandProbe.cpp
