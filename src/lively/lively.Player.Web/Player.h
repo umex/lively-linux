@@ -27,12 +27,14 @@ class PlayerLog;
 class QQuickWebEngineProfile;
 class QScreen;
 class SignalNotifier;
+class SpanSurface;
 class StdinReader;
 struct Command;
 
 // One web wallpaper on one output: owns the layer-shell window (Wallpaper.qml), its WebEngine profile and the
-// protocol state. Wallpaper.qml does the page mechanics and refuses whatever the page asks for; it reports
-// back through the invokable methods, and follows the muted/suspended properties and the load signals.
+// protocol state. In span mode (--wallpaper-span) a SpanSurface shows the page across several outputs instead.
+// WallpaperView.qml does the page mechanics and refuses whatever the page asks for; it reports back through the
+// invokable methods, and follows the muted/suspended properties and the load signals.
 class Player : public QObject
 {
     Q_OBJECT
@@ -75,9 +77,12 @@ signals:
 private:
     enum class PendingLoad { None, Reload, Retry };
 
-    QScreen *findScreen();
+    QScreen *findScreen(const QString &name);
     bool createProfile();
     bool createWindow(QScreen *screen);
+    bool createSpan();
+    // What msg_wploaded and the log call the place of the wallpaper: the output, or the spanned outputs.
+    QString target() const;
     void handleLine(const QByteArray &line);
     void handleCommand(const Command &command);
     void onFirstFrame();
@@ -107,7 +112,8 @@ private:
     std::unique_ptr<QQmlEngine> m_engine;
     std::unique_ptr<QObject> m_profileOwner;  // the WebEngineProfilePrototype that owns the profile
     QQuickWebEngineProfile *m_profile = nullptr;
-    std::unique_ptr<QQuickWindow> m_window;
+    std::unique_ptr<QQuickWindow> m_window;  // one output
+    std::unique_ptr<SpanSurface> m_span;     // span mode
     QPointer<QScreen> m_screen;
     StdinReader *m_stdin = nullptr;
     SignalNotifier *m_signals = nullptr;
