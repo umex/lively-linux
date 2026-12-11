@@ -41,8 +41,10 @@ namespace lively.Core.Wallpapers
     }
 
     /// <summary>
-    /// Owns the running wallpapers (one per display) and the persisted layout.
+    /// Owns the running wallpapers (one per display, or one on the pseudo display <see cref="DisplayMonitor.SpanId"/>
+    /// across all of them) and the persisted layout.
     /// The layout file is the user's intent; running players are that intent limited to present displays.
+    /// It holds either per-display entries or one span entry, never both.
     /// </summary>
     /// <remarks>
     /// Events are raised while the service's internal lock is held, so handlers must not wait on calls
@@ -63,8 +65,19 @@ namespace lively.Core.Wallpapers
         /// Replaces the wallpaper on <paramref name="display"/> and records it in the layout.
         /// Completes once the player has loaded the wallpaper.
         /// </summary>
-        /// <exception cref="ArgumentException">The display is not connected.</exception>
-        /// <exception cref="WallpaperPlayerException">The player failed; the layout is unchanged.</exception>
+        /// <remarks>
+        /// A display with the id <see cref="DisplayMonitor.SpanId"/> means all connected displays
+        /// (<see cref="SpanDisplay"/>): every per-display wallpaper is closed and removed from the layout. A wallpaper
+        /// on a single display closes and removes the span one. Those are closed before the new player starts, so they
+        /// stay closed and forgotten when it fails.
+        /// </remarks>
+        /// <exception cref="ArgumentException">The display is not connected, or for span no display is.</exception>
+        /// <exception cref="WallpaperNotSupportedException">
+        /// The wallpaper cannot span (<see cref="WallpaperPlayerFactory.CanSpan"/>); nothing was closed.
+        /// </exception>
+        /// <exception cref="WallpaperPlayerException">
+        /// The player failed; the layout is unchanged apart from the replaced wallpapers of the other kind.
+        /// </exception>
         Task SetWallpaperAsync(LibraryModel model, DisplayMonitor display, CancellationToken ct = default);
 
         /// <summary>Closes the wallpaper on the display and removes it from the layout.</summary>

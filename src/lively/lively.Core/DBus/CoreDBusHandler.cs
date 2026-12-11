@@ -111,6 +111,10 @@ namespace lively.Core.DBus
             {
                 throw new DBusErrorReplyException(CoreErrors.PlayerFailed, e.Message);
             }
+            catch (WallpaperNotSupportedException e)
+            {
+                throw new DBusErrorReplyException(CoreErrors.NotSupported, e.Message);
+            }
         }
 
         public async ValueTask CloseWallpaperAsync(string display)
@@ -281,6 +285,13 @@ namespace lively.Core.DBus
             {
                 return displayManager.PrimaryDisplay
                     ?? throw new DBusErrorReplyException(CoreErrors.DisplayNotFound, "No display is connected.");
+            }
+            if (display == DisplayMonitor.SpanId)
+            {
+                var all = displayManager.Displays;
+                return all.Count > 0
+                    ? SpanDisplay.From(all)
+                    : throw new DBusErrorReplyException(CoreErrors.DisplayNotFound, "No display is connected to span.");
             }
             return displayManager.FindById(display)
                 ?? throw new DBusErrorReplyException(CoreErrors.DisplayNotFound, $"Display \"{display}\" is not connected.");

@@ -86,8 +86,22 @@ namespace lively.Core.Wallpapers
             try
             {
                 ThrowIfShutdown();
-                var current = displayManager.FindById(display.Id)
-                    ?? throw new ArgumentException($"Display \"{display.Id}\" is not connected.", nameof(display));
+                DisplayMonitor current;
+                if (display.Id == DisplayMonitor.SpanId)
+                {
+                    current = CurrentSpan()
+                        ?? throw new ArgumentException("No display is connected to span.", nameof(display));
+                    // Refused here, before SetCoreAsync closes the wallpapers the span would replace.
+                    if (!WallpaperPlayerFactory.CanSpan(model.LivelyInfo.Type))
+                    {
+                        throw new WallpaperNotSupportedException(WallpaperPlayerFactory.CannotSpanMessage(model));
+                    }
+                }
+                else
+                {
+                    current = displayManager.FindById(display.Id)
+                        ?? throw new ArgumentException($"Display \"{display.Id}\" is not connected.", nameof(display));
+                }
                 await SetCoreAsync(model, current, ct).ConfigureAwait(false);
             }
             finally
@@ -254,14 +268,37 @@ namespace lively.Core.Wallpapers
 
         #region core (called with the gate held)
 
+        /// <summary>
+        /// Starts <paramref name="model"/> on <paramref name="display"/>, replacing the wallpaper running there. The
+        /// layout holds either one span entry or per-display entries: a span wallpaper replaces every per-display one and
+        /// a per-display wallpaper replaces the span one, and those replaced wallpapers are forgotten.
+        /// </summary>
         private async Task SetCoreAsync(LibraryModel model, DisplayMonitor display, CancellationToken ct)
         {
             var folder = model.LivelyInfoFolderPath;
+            var isSpan = display.Id == DisplayMonitor.SpanId;
             var previous = Find(display.Id);
-            if (previous != null)
+            // The wallpapers of the other kind (span or per-display), which this one replaces and forgets.
+            List<IWallpaperPlayer> evicted;
+            bool layoutChanged;
+            lock (players)
             {
-                Remove(previous);
-                await CloseQuietlyAsync(previous).ConfigureAwait(false);
+                evicted = players.Where(p => p != previous && (p.Screen.Id == DisplayMonitor.SpanId) != isSpan).ToList();
+                players.RemoveAll(p => p == previous || evicted.Contains(p));
+                // Forgotten now rather than once the new player has loaded: should it fail, the replaced wallpapers
+                // are closed anyway, and a layout that still named them would bring them back on the next restore
+                // next to the failed one, a mix of span and per-display wallpapers.
+                layoutChanged = layout.RemoveAll(x => (x.DisplayId == DisplayMonitor.SpanId) != isSpan) > 0;
+            }
+            List<IWallpaperPlayer> closing = previous == null ? evicted : [.. evicted, previous];
+            await Task.WhenAll(closing.Select(CloseQuietlyAsync)).ConfigureAwait(false);
+            if (layoutChanged)
+            {
+                SaveLayout();
+            }
+            foreach (var closed in evicted)
+            {
+                RaiseChanged(closed.Screen.Id, null);
             }
 
             IWallpaperPlayer? player = null;
@@ -297,7 +334,6 @@ namespace lively.Core.Wallpapers
                 players.Add(player);
             }
 
-            bool layoutChanged;
             lock (players)
             {
                 var entry = layout.FirstOrDefault(x => x.DisplayId == display.Id);
@@ -342,10 +378,12 @@ namespace lively.Core.Wallpapers
             foreach (var entry in entries)
             {
                 ct.ThrowIfCancellationRequested();
-                var display = displayManager.FindById(entry.DisplayId);
+                var display = entry.DisplayId == DisplayMonitor.SpanId ? CurrentSpan() : displayManager.FindById(entry.DisplayId);
                 if (display == null)
                 {
-                    Logger.Debug($"Restore: display {entry.DisplayId} is not connected, keeping {entry.LivelyInfoPath} for later.");
+                    Logger.Debug(entry.DisplayId == DisplayMonitor.SpanId
+                        ? $"Restore: no display is connected to span, keeping {entry.LivelyInfoPath} for later."
+                        : $"Restore: display {entry.DisplayId} is not connected, keeping {entry.LivelyInfoPath} for later.");
                     continue;
                 }
                 if (Find(entry.DisplayId) != null)
@@ -449,11 +487,29 @@ namespace lively.Core.Wallpapers
                 {
                     return;
                 }
+                // The span wallpaper covers the displays as they were when it started, so any change to them
+                // restarts it (closed here, started again by the restore below with the new geometry).
+                var span = Find(DisplayMonitor.SpanId);
+                if (span != null)
+                {
+                    var current = CurrentSpan();
+                    if (current == null || !span.Screen.IsIdenticalTo(current))
+                    {
+                        Remove(span);
+                        Logger.Info(current == null
+                            ? "Displays changed; no display is left, closing the span wallpaper (layout kept)."
+                            : "Displays changed; restarting the span wallpaper.");
+                        await CloseQuietlyAsync(span).ConfigureAwait(false);
+                        RaiseChanged(DisplayMonitor.SpanId, null);
+                    }
+                }
+
                 var present = displayManager.Displays.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
                 List<IWallpaperPlayer> vanished;
                 lock (players)
                 {
-                    vanished = players.Where(p => !present.Contains(p.Screen.Id)).ToList();
+                    // The span player is no display of its own: it was handled above.
+                    vanished = players.Where(p => p.Screen.Id != DisplayMonitor.SpanId && !present.Contains(p.Screen.Id)).ToList();
                     players.RemoveAll(vanished.Contains);
                 }
                 if (vanished.Count > 0)
@@ -484,6 +540,13 @@ namespace lively.Core.Wallpapers
         private void ThrowIfShutdown()
         {
             ObjectDisposedException.ThrowIf(isShutdown, this);
+        }
+
+        /// <summary>The span of the connected displays, null when none is connected.</summary>
+        private SpanDisplay? CurrentSpan()
+        {
+            var displays = displayManager.Displays;
+            return displays.Count == 0 ? null : SpanDisplay.From(displays);
         }
 
         private IWallpaperPlayer? Find(string displayId)
