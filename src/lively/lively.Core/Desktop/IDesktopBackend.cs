@@ -19,7 +19,10 @@ namespace lively.Core.Desktop
         /// </summary>
         bool CanPlaceWallpapers { get; }
 
-        /// <summary>Extra --wallpaper-* arguments that tell the player how to place itself on <paramref name="display"/>.</summary>
+        /// <summary>
+        /// Extra --wallpaper-* arguments that tell the player how to place itself on <paramref name="display"/>; for a
+        /// <see cref="SpanDisplay"/> on all of its <see cref="SpanDisplay.Displays"/> at once.
+        /// </summary>
         IReadOnlyList<string> GetPlayerArguments(DisplayMonitor display);
 
         /// <summary>

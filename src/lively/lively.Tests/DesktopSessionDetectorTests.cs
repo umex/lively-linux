@@ -76,6 +76,17 @@ public class DesktopSessionDetectorTests
         Assert.Equal(["--wallpaper-backend", "wayland", "--wallpaper-output", "DP-1", "--wallpaper-desktop", "kde"], args);
     }
 
+    [Fact]
+    public void WaylandBackend_PassesSpannedOutputs()
+    {
+        var backend = new WaylandDesktopBackend(new DesktopSession(SessionType.Wayland, DesktopEnvironment.WlrootsLike, "sway"), hasLayerShell: true);
+
+        var args = backend.GetPlayerArguments(SpanDisplay.From(SpanDisplayTests.ThreeDisplays()));
+
+        Assert.Equal(["--wallpaper-backend", "wayland", "--wallpaper-span", "DP-1,DP-3,DP-2", "--wallpaper-desktop", "wlroots"], args);
+        Assert.DoesNotContain("--wallpaper-output", args);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

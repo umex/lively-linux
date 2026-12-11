@@ -12,7 +12,7 @@ namespace lively.Core.Wallpapers
         /// <summary>Options the core sets itself; a wallpaper cannot pass them (they are dropped with their value).</summary>
         private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
         {
-            "url", "type", "display", "geometry", "volume", "backend", "output", "desktop", "property",
+            "url", "type", "display", "geometry", "volume", "backend", "output", "desktop", "property", "span",
         };
 
         /// <summary>
