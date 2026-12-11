@@ -363,8 +363,8 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#now-playing)):
   types or a single string for an array. `AlbumTrackCount` is 0, `Subtitle` is "" and
   `PlaybackType` is "Music"; missing strings are "", as upstream wallpapers concatenate them
   without checking.
-- Selection: the player that most recently started playing, else the paused one that changed
-  last, else `null`; a stopped player counts as none.
+- Selection: the player that most recently started playing, else `null`; a paused or stopped
+  player counts as none, so pausing the last playing player gives `livelyCurrentTrack('null')`.
 - Cover art: base64 without a `data:` prefix, at most 512 KiB, which keeps the message below the
   player's 1 MiB line limit. `file://` covers are read every time; `http(s)://` covers are fetched
   with a 5 s timeout, `image/*` only, and cached by URL, failures included; other schemes give
@@ -379,10 +379,10 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#now-playing)):
 - Tests: unit tests for the metadata mapping and the cover loader (sizes, schemes, content types,
   the cache); D-Bus tests with a fake MPRIS player under a private bus-name namespace (watching
   only while needed, a new wallpaper getting the current track, one message per change, a player
-  leaving, Playing over Paused, a wallpaper without the option, file covers, two wallpapers); Qt
-  Test unit tests for the option and the string argument; a real-player test
-  (`CurrentTrack_IsPassedAsJsonStringAndReplayedOnResume`) for the call, the held call on resume
-  and the replay after a reload.
+  leaving, Playing over Paused and `null` when all are paused, a wallpaper without the option,
+  file covers, two wallpapers); Qt Test unit tests for the option and the string argument; a
+  real-player test (`CurrentTrack_IsPassedAsJsonStringAndReplayedOnResume`) for the call, the
+  held call on resume and the replay after a reload.
 
 ### Phase 4.5 — Span a web wallpaper across all monitors
 

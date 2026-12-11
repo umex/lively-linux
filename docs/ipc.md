@@ -535,8 +535,8 @@ and sends `lsp_nowplaying` to the player, which calls the page.
   checking. A value of an unexpected type counts as missing; a single string is accepted where an
   array is expected, as some players send one.
 - **Which player:** the one that most recently started playing (`PlaybackStatus` `Playing`); with
-  none playing, the paused one whose status or track changed last; with neither, `null`. A
-  stopped player counts as none, as does a player whose properties cannot be read.
+  none playing, `null`. A paused or stopped player counts as none, as does a player whose
+  properties cannot be read, so pausing the last playing player gives `livelyCurrentTrack('null')`.
 - **Cover art:** `Thumbnail` is the image's bytes as base64, without a `data:` prefix; its type is
   not sent. A `file://` URL is read every time (players reuse one path for changing covers). An
   `http://` or `https://` URL is fetched with a 5 s timeout, accepted only with an `image/*` or no

@@ -17,8 +17,8 @@ namespace lively.Core.NowPlaying
     /// place, NameOwnerChanged for names in the MPRIS namespace and PropertiesChanged of
     /// <c>org.mpris.MediaPlayer2.Player</c>; without such a wallpaper there is no MPRIS traffic at all.
     /// Every input (wallpaper events, signals, finished property reads) is queued and handled by one loop, one at a
-    /// time, so the state needs no lock. The track shown is that of the player that most recently started playing,
-    /// else that of the most recently changed paused player, else none.
+    /// time, so the state needs no lock. The track shown is that of the player that most recently started playing;
+    /// when no player is playing (all paused or stopped) there is none.
     /// </remarks>
     public sealed class NowPlayingService : IAsyncDisposable
     {
@@ -438,10 +438,9 @@ namespace lively.Core.NowPlaying
             var key = TrackKey(track);
             if (status != state.Status || key != state.TrackKey)
             {
-                state.ChangedSequence = ++sequence;
                 if (status == "Playing" && state.Status != "Playing")
                 {
-                    state.PlayingSequence = state.ChangedSequence;
+                    state.PlayingSequence = ++sequence;
                 }
                 state.Status = status;
                 state.Track = track;
@@ -458,9 +457,9 @@ namespace lively.Core.NowPlaying
         private static string? TrackKey(MprisTrack? t) =>
             t == null ? null : string.Join("\u001f", t.TrackId, t.Title, t.Artist, t.Album, t.AlbumArtist, t.TrackNumber, string.Join(",", t.Genres), t.ArtUrl);
 
+        /// <summary>The playing player that most recently started playing; null when none plays.</summary>
         private PlayerState? Select() =>
-            players.Values.Where(p => p.Status == "Playing").MaxBy(p => p.PlayingSequence)
-            ?? players.Values.Where(p => p.Status == "Paused").MaxBy(p => p.ChangedSequence);
+            players.Values.Where(p => p.Status == "Playing").MaxBy(p => p.PlayingSequence);
 
         #endregion
 
@@ -549,8 +548,6 @@ namespace lively.Core.NowPlaying
             public string? TrackKey { get; set; }
             /// <summary><see cref="sequence"/> when the player last became Playing.</summary>
             public long PlayingSequence { get; set; }
-            /// <summary><see cref="sequence"/> when the status or track last changed.</summary>
-            public long ChangedSequence { get; set; }
             /// <summary>A read is waiting for its debounce delay.</summary>
             public bool Scheduled { get; set; }
             /// <summary>A read is on the bus.</summary>
