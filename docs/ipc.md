@@ -12,7 +12,8 @@ Lively Linux runs as three kinds of processes:
             ◄─ D-Bus signals ───┼──── (WallpaperChanged, DisplaysChanged,   ├─► lively-player-web (DP-3)
                                 │      Error, PausedChanged,                │   JSON lines on stdin/stdout
  second `lively` ── Activate ───┘      WallpaperUpdated, WallpaperDeleted,  └── one process per display
-                    or Open            WallpaperPropertiesChanged)
+                    or Open            WallpaperPropertiesChanged,
+                                       SettingsChanged)
 ```
 
 - **lively** is a pure client. On start it takes the UI bus name (single instance), makes sure
@@ -63,7 +64,7 @@ handlers in `lively.Core` and `lively`). The constants live in `lively.Common/Co
 | `CloseWallpaper` | `s` (display) → | Closes the wallpaper on `display` (or `span`) and removes it from the layout. An unknown id is not an error (it may belong to an unplugged display). |
 | `CloseAllWallpapers` | → | Closes every wallpaper and clears the layout. |
 | `GetSettings` | → `s` | Settings as JSON. |
-| `SetSettings` | `s` → | Replaces the settings with the given JSON object and saves them. A changed `WallpaperVolume` (0-100, 0 = muted) applies to the running wallpapers at once; `Startup` writes or removes the autostart entry. |
+| `SetSettings` | `s` → | Replaces the settings with the given JSON object, saves them and sends `SettingsChanged`. A changed `WallpaperVolume` (0-100, 0 = muted) applies to the running wallpapers at once; `Startup` writes or removes the autostart entry. |
 | `SetPaused` | `b` → | Pauses (`true`) or resumes (`false`) every wallpaper (`cmd_suspend` / `cmd_resume`). Wallpapers started while paused are paused once loaded. Not persisted: a new daemon starts unpaused. |
 | `GetPaused` | → `b` | Whether the wallpapers are paused. |
 | `ImportVideo` | `s` (path) → `s` (folder) | Copies the video at the absolute `path` into a new folder under `library/wallpapers` (with `thumbnail.jpg`, an animated `preview.gif` when ffmpeg could make one, and a `LivelyInfo.json` of type `video`) and returns that folder. The folder name is the file name in lower case `a-z0-9-` (at most 60 characters), with `-2`, `-3`, … when taken. Needs `ffmpeg` and `ffprobe` on the daemon's PATH. No signal is sent; the caller adds the folder to its library. |
@@ -83,6 +84,7 @@ handlers in `lively.Core` and `lively`). The constants live in `lively.Common/Co
 | signal `WallpaperUpdated` | `s` (folder) | The `LivelyInfo.json` of a wallpaper folder changed; reload that folder. Sent when a web wallpaper got its thumbnail ([Thumbnails](#thumbnails-of-web-wallpapers)). |
 | signal `WallpaperDeleted` | `s` (folder) | `DeleteWallpaper` deleted the wallpaper folder (absolute, no trailing `/`); remove its tile. Sent after the `WallpaperChanged(display, "")` signals of the displays it ran on. |
 | signal `WallpaperPropertiesChanged` | `s` (display) | A property of the wallpaper on `display` was set, a button pressed, or the properties were reset (by any client); call `GetWallpaperProperties`. |
+| signal `SettingsChanged` | `s` (settings) | `SetSettings` (by any client) replaced the settings; `settings` is the new JSON, the same text `GetSettings` returns ([Settings JSON](#settings-json)). Sent after every successful `SetSettings`, also when nothing changed, before its reply, and in the order of the calls; not sent for a `SetSettings` that failed. |
 
 Rules:
 
@@ -147,17 +149,39 @@ Rules:
 `SettingsModel` serialized by Newtonsoft.Json, compact:
 
 ```json
-{"AppVersion":"1.0.0.0","Language":"en-US","Startup":false,"IsFirstRun":true,"WallpaperVolume":0}
+{"AppVersion":"1.0.0.0","Language":"en-US","Startup":false,"IsFirstRun":true,"WallpaperVolume":0,"AnimatedPreviews":true,"ShowTrayIcon":true}
 ```
 
-`SetSettings` replaces the whole object; missing properties get their defaults.
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `AppVersion` | the daemon's version | Version that wrote the file. |
+| `Language` | the daemon's culture, e.g. `en-US` | Not used yet (no localization). |
+| `Startup` | `false` | Start `lively-daemon` at login ([Start-up](#start-up)). |
+| `IsFirstRun` | `true` in a new file | Not used yet. |
+| `WallpaperVolume` | `0` (muted) | Volume of every running wallpaper, 0-100. |
+| `AnimatedPreviews` | `true` | Library tiles play their animated preview while the pointer is over them. |
+| `ShowTrayIcon` | `true` | `lively-daemon` shows a tray icon (not built yet). |
+
+`SetSettings` replaces the whole object; missing properties get their defaults. The same holds for
+a `Settings.json` written by an older version: `AnimatedPreviews` and `ShowTrayIcon` are then
+`true` (the defaults are set in `SettingsModel`'s initializers, and Newtonsoft.Json only sets the
+properties the file has).
 
 `WallpaperVolume` is 0 (muted) by default, so wallpapers start without sound. The UI's Library page
-has a **Mute**/**Unmute** button and a 0-100 slider for it: it reads the settings when it connects
-and writes a change with `GetSettings`, then `SetSettings` of the same object with the new volume
-(the other settings are kept), 300 ms after the last slider move or at once for the button. Unmute
-restores the last volume above 0, else 50. There is no settings-changed signal, so a change made
-by another client shows in the UI after its next start.
+has a **Mute**/**Unmute** button and a 0-100 slider for it, and the Settings page has the same
+value on a slider of its own. A change is written 300 ms after the last slider move, or at once for
+the button; Unmute restores the last volume above 0, else 50. The Settings page's switches
+(**Start at login**, **Show tray icon**, **Animated previews**) are written when flipped.
+
+The UI keeps one copy of the settings for all its pages. Every write is `GetSettings`, then
+`SetSettings` of the same object with the one setting changed, one write at a time, so the pages
+do not undo each other's changes; a change another client makes between the two calls is lost
+(the bus has no compare-and-set). The UI follows `SettingsChanged`, so a change made with `busctl`
+or another client shows on both pages at once. It does not apply a signal while it is writing,
+or within 250 ms after: a signal that is not the echo of its own last write makes it call
+`GetSettings` again once that time is over. A slider that waits for its 300 ms keeps the user's
+value. When `lively-daemon` loses its bus name the Settings page is disabled; when the name has an
+owner again (a restarted daemon) the UI reads the settings again.
 
 ### Concurrency
 
@@ -286,8 +310,8 @@ running the old build until it exits (`Quit`).
   stops both.
 - **Login:** the daemon writes `~/.config/autostart/io.github.lively_linux.Daemon.desktop` when the
   `Startup` setting is true and removes it when false, at start and on every settings change.
-  The entry starts `lively-daemon`, which restores the layout. There is no settings page yet; use
-  `SetSettings` (example below).
+  The entry starts `lively-daemon`, which restores the layout. The UI's Settings page has a
+  **Start at login** switch for it; `SetSettings` works too (example below).
 
 ## Examples with busctl
 
@@ -306,6 +330,9 @@ busctl --user call $D CloseWallpaper s span
 busctl --user call $D GetSettings
 busctl --user call $D SetSettings s '{"Language":"de-DE"}'
 busctl --user call $D SetSettings s '{"Startup":true,"WallpaperVolume":0}'   # autostart at login, muted
+busctl --user monitor --match "type='signal',sender='io.github.lively_linux.Daemon',member='SettingsChanged'"
+#   … Member=SettingsChanged
+#   STRING "{"AppVersion":"1.0.0.0","Language":"en-US","Startup":true,"IsFirstRun":false,"WallpaperVolume":0,"AnimatedPreviews":true,"ShowTrayIcon":true}";
 busctl --user call $D SetPaused b true
 busctl --user call $D GetPaused
 # b true
