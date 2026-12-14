@@ -56,8 +56,11 @@ namespace lively.Helpers
         /// <summary>Most bytes the scaled frames of one animation may take; larger ones are scaled down further.</summary>
         public const long DefaultMemoryBudget = 64L * 1024 * 1024;
 
-        /// <summary>Largest picture (width × height) decoded; each frame is composed at this size first.</summary>
-        public const long MaxSourcePixels = 4096L * 4096;
+        /// <summary>
+        /// Largest picture (width × height) decoded. Each frame is composed at this size first, in a canvas and at
+        /// times a saved copy (16 MiB each at most), besides the budget of the scaled frames.
+        /// </summary>
+        public const long MaxSourcePixels = 2048L * 2048;
 
         /// <summary>Frames after this many are left out.</summary>
         public const int MaxFrames = 1000;
@@ -111,17 +114,8 @@ namespace lively.Helpers
                 throw new AnimatedImageException($"{path} is {source.Width}x{source.Height}; pictures of more than {MaxSourcePixels} pixels are not played.");
             }
 
-            // A picture that is not animated has no frame information; it is one frame.
-            var frameInfos = codec.FrameInfo;
-            if (frameInfos.Length == 0)
-            {
-                frameInfos = [new SKCodecFrameInfo { RequiredFrame = -1, DisposalMethod = SKCodecAnimationDisposalMethod.Keep }];
-            }
-            var count = Math.Min(frameInfos.Length, MaxFrames);
-            if (count < frameInfos.Length)
-            {
-                Logger.Info($"{path} has {frameInfos.Length} frames; playing the first {count}.");
-            }
+            var frameInfos = FrameInfos(codec, path);
+            var count = frameInfos.Length;
             var size = FrameSize(source, target, count, memoryBudget);
 
             var frames = new List<TFrame>(count);
@@ -196,6 +190,33 @@ namespace lively.Helpers
             {
                 saved?.Dispose();
             }
+        }
+
+        /// <summary>
+        /// The frame information of the first <see cref="MaxFrames"/> frames, read one by one (the codec still reads
+        /// the whole file to count them). A picture that is not animated has none; it is one frame.
+        /// </summary>
+        private static SKCodecFrameInfo[] FrameInfos(SKCodec codec, string path)
+        {
+            var total = codec.FrameCount;
+            var count = Math.Clamp(total, 1, MaxFrames);
+            if (count < total)
+            {
+                Logger.Info($"{path} has {total} frames; playing the first {count}.");
+            }
+            var infos = new SKCodecFrameInfo[count];
+            for (var i = 0; i < count; i++)
+            {
+                if (!codec.GetFrameInfo(i, out infos[i]))
+                {
+                    if (i == 0)
+                    {
+                        return [new SKCodecFrameInfo { RequiredFrame = -1, DisposalMethod = SKCodecAnimationDisposalMethod.Keep }];
+                    }
+                    return infos[..i];
+                }
+            }
+            return infos;
         }
 
         /// <summary>Copies the pixels of one bitmap into another of the same size, without allocating.</summary>
