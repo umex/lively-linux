@@ -18,7 +18,11 @@ namespace lively.Common.Helpers.Archive
         /// <param name="archivePath">Source .zip path.</param>
         /// <param name="outFolder">Destination directory.</param>
         /// <param name="livelyFileCheck">Verify whether the archive is lively wallpaper format, throws Exception if not.</param>
-        public static void ZipExtractFile(string archivePath, string outFolder, bool livelyFileCheck)
+        /// <param name="maxTotalBytes">
+        /// Most bytes written in all; counted while extracting, so an entry whose header understates its size is stopped too.
+        /// </param>
+        /// <exception cref="InvalidDataException">An entry is outside the destination folder, or the limit is exceeded.</exception>
+        public static void ZipExtractFile(string archivePath, string outFolder, bool livelyFileCheck, long maxTotalBytes = long.MaxValue)
         {
             var outRoot = Path.GetFullPath(outFolder);
             if (!outRoot.EndsWith(Path.DirectorySeparatorChar.ToString()))
@@ -35,6 +39,7 @@ namespace lively.Common.Helpers.Archive
                     throw new Exception("LivelyInfo.json not found");
                 }
 
+                long written = 0;
                 //long i = 0;
                 foreach (ZipEntry zipEntry in zf)
                 {
@@ -77,7 +82,16 @@ namespace lively.Common.Helpers.Archive
                     using (var zipStream = zf.GetInputStream(zipEntry))
                     using (Stream fsOutput = File.Create(fullZipToPath))
                     {
-                        StreamUtils.Copy(zipStream, fsOutput, buffer);
+                        int read;
+                        while ((read = zipStream.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            written += read;
+                            if (written > maxTotalBytes)
+                            {
+                                throw new InvalidDataException("Zip archive is larger than " + maxTotalBytes + " bytes when extracted.");
+                            }
+                            fsOutput.Write(buffer, 0, read);
+                        }
                     }
                 }
             }
