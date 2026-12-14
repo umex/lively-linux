@@ -96,6 +96,25 @@ namespace lively.Core.Wallpapers
             }
         }
 
+        /// <summary>
+        /// Removes the copies of every display for the wallpaper folder <paramref name="wallpaperFolder"/> (they are kept
+        /// by folder name). Does nothing when there are none.
+        /// </summary>
+        /// <exception cref="IOException">The copies cannot be removed.</exception>
+        /// <exception cref="UnauthorizedAccessException">No permission to remove them.</exception>
+        public void DeleteCopies(string wallpaperFolder)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(wallpaperFolder);
+            var folder = Path.Combine(root, Segment(Path.GetFileName(Path.TrimEndingDirectorySeparator(wallpaperFolder))));
+            lock (FileLock)
+            {
+                if (Directory.Exists(folder))
+                {
+                    Directory.Delete(folder, recursive: true);
+                }
+            }
+        }
+
         /// <exception cref="LivelyPropertyException">Not a valid LivelyProperties.json.</exception>
         /// <exception cref="IOException">Cannot be read.</exception>
         public LivelyPropertiesDocument Read(string copyPath)
