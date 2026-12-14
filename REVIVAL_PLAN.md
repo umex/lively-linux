@@ -500,19 +500,42 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#wallpaper-packages
   by folder name, so deleting a wallpaper also removes the copies of a same-named folder in the
   other library folder; the launcher's MIME types do not include `application/zip`.
 
-#### 5.2 Animated tile preview (planned)
+#### 5.2 Animated tile preview (done)
 
-- While the pointer is over a tile whose wallpaper has a GIF preview, the tile plays it in place of
-  the thumbnail and frees the frames on leave; frames decoded with SkiaSharp's `SKCodec`, which
-  ships with Avalonia.
-- `VideoImporter` also makes `preview.gif` with ffmpeg (a few seconds, tile width, palette pass); a
-  failure only logs. Exported packages carry it.
+Notes on what was built:
+
+- UI: a tile plays its wallpaper's preview (`Preview` in `LivelyInfo.json`, a GIF or animated WebP)
+  over the thumbnail while the pointer is over it, and frees the frames when it leaves. The
+  `AnimatedPreview` control (`Views/Controls`) decodes off the UI thread with SkiaSharp's `SKCodec`
+  (the copy Avalonia ships; no new package), composes each frame over the one it depends on
+  (disposal methods keep, restore background and restore previous), scales it to cover the tile in
+  device pixels (never up) and keeps only the scaled frames, at most 64 MiB per preview (scaled
+  down further when more), 1000 frames, from pictures of at most 4096×4096 pixels. Frame
+  durations as stored, but 10 ms or less is 100 ms, as in Chromium and Firefox; the loop count is
+  honoured (no loop extension plays once and stays on the last frame). Leaving mid-decode cancels
+  it. A file that cannot be played is logged once (until it changes) and the thumbnail stays.
+  `LibraryViewModel.AnimatedPreviews` turns hover previews off for every tile; 5.3 ties it to the
+  setting.
+- `VideoImporter` makes `preview.gif` after the thumbnail: 4 s from the thumbnail's position,
+  15 fps, 272 pixels wide (the tile), one ffmpeg run with `palettegen` (`stats_mode=diff`) and
+  `paletteuse` (Bayer dithering, `diff_mode=rectangle`), looping for ever. A failure is logged, any
+  partial file removed and `Preview` stays `null`; the import still succeeds. Exported packages
+  carry it, as it is in the folder. `ImportVideo` on the bus is unchanged.
+- Tests: importer (arguments, failure, missing output, exception, cancellation), `LibraryModel`
+  preview paths (relative, old absolute-path wallpapers, missing), export round trip with a
+  preview, the decoder against GIFs written by the tests (durations, loop counts, partial frames,
+  each disposal method, transparency, scaling, truncated, broken, other formats, huge, cancel) and
+  against a preview made by the real ffmpeg, frame timing, and the view model switch.
+- Left for later: video wallpapers imported before 5.2 have no preview (re-import them); web
+  wallpapers get none (only packages that bring one); the decoded frames are not cached, so each
+  hover decodes again (10–40 ms for a 4-second, 272-pixel preview).
 
 #### 5.3 Settings page (planned)
 
 - A Settings tab between Library and About: start at login, wallpaper volume (the same value as the
-  toolbar slider), animated previews (new, default on; used by 5.2) and show tray icon (new,
-  default on; used by 5.4). Language stays hidden until localization exists.
+  toolbar slider), animated previews (new, default on; drives `LibraryViewModel.AnimatedPreviews`)
+  and show tray icon (new, default on; used by 5.4). Language stays hidden until localization
+  exists.
 - A new Core1 signal `SettingsChanged(settings)`, so the toolbar slider, the settings page and the
   tray stay in step.
 

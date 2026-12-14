@@ -24,6 +24,7 @@ Video and web wallpapers play on **KDE Plasma (Wayland)** <br>
 through `lively-player-mpv` and `lively-player-web`. <br>
 Importing videos, HTML pages, website addresses and Lively `.zip` packages <br>
 (also by drag and drop), exporting and deleting wallpapers, <br>
+animated tile previews on hover, <br>
 pause / resume and restoring the wallpapers at login work. <br>
 Lively web wallpapers with a `LivelyProperties.json` can be customised, <br>
 audio visualizers get audio data through PipeWire, <br>
@@ -161,6 +162,7 @@ Interfaces, error names, `busctl` examples, start-up and the player protocol are
     The same works on the command line: <br>
     `./lively/bin/Debug/net10.0/lively ~/Videos/rain.mp4 ~/pages/aurora.html https://example.com`. <br>
     Web wallpapers get a thumbnail from the page a few seconds after they first run. <br>
+    Imported videos also get an animated preview, which plays while the pointer is over the tile. <br>
     Right-click a wallpaper and choose **Set Wallpaper**; **Pause** pauses every wallpaper <br>
     (not remembered across daemon restarts). <br>
     A running web wallpaper with a `LivelyProperties.json` has **Customise Wallpaper** <br>
