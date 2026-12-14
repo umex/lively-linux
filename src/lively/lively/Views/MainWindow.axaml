@@ -18,10 +18,10 @@
   </Window.Styles>  
   <Grid>
     <TabControl Classes="sidebar" TabStripPlacement="Left" Margin="0, 50, 0, 0">
-      <TabItem Header="P1">
+      <TabItem Header="Library">
         <pages:LibraryPage/>
       </TabItem>
-      <TabItem Header="P2">
+      <TabItem Header="About">
         <pages:AboutPage/>
       </TabItem>
     </TabControl> 
