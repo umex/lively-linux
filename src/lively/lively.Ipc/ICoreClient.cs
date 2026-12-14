@@ -52,6 +52,24 @@ namespace lively.Ipc
         /// <returns>The new wallpaper folder.</returns>
         Task<string> AddUrlAsync(string url);
 
+        /// <summary>Extracts a Lively wallpaper package (.zip with LivelyInfo.json at its top level) into the library.</summary>
+        /// <param name="path">Absolute path of the .zip file.</param>
+        /// <returns>The new wallpaper folder.</returns>
+        Task<string> ImportPackageAsync(string path);
+
+        /// <summary>Writes a wallpaper as a Lively wallpaper package, replacing an existing file.</summary>
+        /// <param name="folder">Absolute path of the wallpaper folder.</param>
+        /// <param name="path">Absolute path of the .zip file to write.</param>
+        Task ExportWallpaperAsync(string folder, string path);
+
+        /// <summary>
+        /// Closes the wallpaper on every display, deletes its folder from the library and raises
+        /// <see cref="WallpaperDeleted"/>. Throws with <see cref="CoreErrors.WallpaperNotFound"/> for a folder that is
+        /// not a wallpaper of the library.
+        /// </summary>
+        /// <param name="folder">Absolute path of the wallpaper folder.</param>
+        Task DeleteWallpaperAsync(string folder);
+
         /// <summary>
         /// The LivelyProperties.json text of the wallpaper on the display, carrying the user's values for that display.
         /// Throws with <see cref="CoreErrors.NoProperties"/> when no wallpaper runs there or it has no properties.
@@ -87,6 +105,9 @@ namespace lively.Ipc
 
         /// <summary>A wallpaper folder's LivelyInfo.json changed (a web wallpaper got its thumbnail).</summary>
         event EventHandler<CoreWallpaperUpdatedEventArgs>? WallpaperUpdated;
+
+        /// <summary>A wallpaper folder was deleted from the library.</summary>
+        event EventHandler<CoreWallpaperDeletedEventArgs>? WallpaperDeleted;
 
         /// <summary>The properties of the wallpaper on a display were set or reset; the argument is the display id.</summary>
         event EventHandler<string>? WallpaperPropertiesChanged;

@@ -25,13 +25,14 @@ namespace lively.Core.DBus
         private readonly ISettingsService settingsService;
         private readonly VideoImporter importer;
         private readonly WebImporter webImporter;
+        private readonly LibraryActions library;
         private readonly WallpaperPropertiesService propertiesService;
         private readonly Action quit;
         private bool attached;
 
         public CoreDBusHandler(DBusConnection connection, string path, IWallpaperService wallpaperService,
             IDisplayManager displayManager, ISettingsService settingsService, VideoImporter importer,
-            WebImporter webImporter, WallpaperPropertiesService propertiesService, Action quit)
+            WebImporter webImporter, LibraryActions library, WallpaperPropertiesService propertiesService, Action quit)
             : base(connection, path, handlesChildPaths: false, synchronizationContext: new SynchronizationContext())
         {
             this.wallpaperService = wallpaperService;
@@ -39,6 +40,7 @@ namespace lively.Core.DBus
             this.settingsService = settingsService;
             this.importer = importer;
             this.webImporter = webImporter;
+            this.library = library;
             this.propertiesService = propertiesService;
             this.quit = quit;
         }
@@ -57,6 +59,7 @@ namespace lively.Core.DBus
             wallpaperService.WallpaperUpdated += OnWallpaperUpdated;
             propertiesService.Changed += OnPropertiesChanged;
             displayManager.DisplaysChanged += OnDisplaysChanged;
+            library.Deleter.Deleted += OnWallpaperDeleted;
         }
 
         public void Detach()
@@ -72,6 +75,7 @@ namespace lively.Core.DBus
             wallpaperService.WallpaperUpdated -= OnWallpaperUpdated;
             propertiesService.Changed -= OnPropertiesChanged;
             displayManager.DisplaysChanged -= OnDisplaysChanged;
+            library.Deleter.Deleted -= OnWallpaperDeleted;
         }
 
         #region methods
@@ -185,6 +189,40 @@ namespace lively.Core.DBus
             // Not the address: it may hold a password, which WebImporter refuses without logging it.
             Logger.Info("D-Bus AddUrl.");
             return await RunImportAsync(() => Task.FromResult(webImporter.AddUrl(url))).ConfigureAwait(false);
+        }
+
+        public async ValueTask<string> ImportPackageAsync(string path)
+        {
+            Logger.Info($"D-Bus ImportPackage {path}.");
+            return await RunImportAsync(() => library.Importer.ImportAsync(path)).ConfigureAwait(false);
+        }
+
+        public async ValueTask ExportWallpaperAsync(string folder, string path)
+        {
+            var model = ResolveWallpaper(folder);
+            Logger.Info($"D-Bus ExportWallpaper {model.LivelyInfoFolderPath} to {path}.");
+            try
+            {
+                await library.Exporter.ExportAsync(model, path).ConfigureAwait(false);
+            }
+            catch (PackageExportException e)
+            {
+                throw new DBusErrorReplyException(CoreErrors.Failed, e.Message);
+            }
+        }
+
+        public async ValueTask DeleteWallpaperAsync(string folder)
+        {
+            Logger.Info($"D-Bus DeleteWallpaper {folder}.");
+            try
+            {
+                await library.Deleter.DeleteAsync(folder).ConfigureAwait(false);
+            }
+            catch (WallpaperDeleteException e)
+            {
+                var name = e.Kind == WallpaperDeleteError.NotFound ? CoreErrors.WallpaperNotFound : CoreErrors.Failed;
+                throw new DBusErrorReplyException(name, e.Message);
+            }
         }
 
         public async ValueTask<string> GetWallpaperPropertiesAsync(string display)
@@ -329,6 +367,11 @@ namespace lively.Core.DBus
         private void OnPropertiesChanged(object? sender, string display)
         {
             Connection.EmitWallpaperPropertiesChanged(Path, display);
+        }
+
+        private void OnWallpaperDeleted(object? sender, string folder)
+        {
+            Connection.EmitWallpaperDeleted(Path, folder);
         }
 
         #endregion

@@ -55,6 +55,26 @@
       <arg name="folder" type="s" direction="out"/>
     </method>
     <!--
+      extracts a Lively wallpaper package (.zip with LivelyInfo.json at its top level, absolute path) into the
+      library; returns the new wallpaper folder. Types: video, gif, web, webaudio, url.
+    -->
+    <method name="ImportPackage">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="folder" type="s" direction="out"/>
+    </method>
+    <!-- writes the wallpaper folder as a Lively wallpaper package to path (absolute; an existing file is replaced) -->
+    <method name="ExportWallpaper">
+      <arg name="folder" type="s" direction="in"/>
+      <arg name="path" type="s" direction="in"/>
+    </method>
+    <!--
+      closes the wallpaper folder on every display, removes it from the layout and its properties copies, deletes it
+      and sends WallpaperDeleted. Only folders directly in the library folders.
+    -->
+    <method name="DeleteWallpaper">
+      <arg name="folder" type="s" direction="in"/>
+    </method>
+    <!--
       LivelyProperties.json (as JSON text) of the wallpaper on the display, with the user's values for that display;
       display "" = primary. NoProperties when no wallpaper runs there or it has no LivelyProperties.json.
     -->
@@ -93,6 +113,10 @@
     </signal>
     <!-- the LivelyInfo.json of a wallpaper folder changed (a web wallpaper got its thumbnail); reload that folder -->
     <signal name="WallpaperUpdated">
+      <arg name="folder" type="s"/>
+    </signal>
+    <!-- the wallpaper folder was deleted from the library (DeleteWallpaper); remove its tile -->
+    <signal name="WallpaperDeleted">
       <arg name="folder" type="s"/>
     </signal>
     <!-- the properties of the wallpaper on the display were set or reset; call GetWallpaperProperties again -->
