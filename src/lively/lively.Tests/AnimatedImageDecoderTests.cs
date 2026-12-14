@@ -210,6 +210,42 @@ public sealed class AnimatedImageDecoderTests : IDisposable
     }
 
     [Fact]
+    public void Decode_LargestPicture_IsPlayed()
+    {
+        var path = Write(Create(2048, 2048, [Fill(0, 0, 1, 1, Red), Fill(0, 0, 1, 1, Blue)]));
+
+        using var animation = Decode(path, new SKSizeI(272, 153));
+
+        Assert.Equal(2, animation.Frames.Count);
+        Assert.Equal(new SKSizeI(272, 272), animation.FrameSize);
+    }
+
+    [Theory]
+    [InlineData(2049, 2048)]
+    [InlineData(4096, 4096)]
+    public void Decode_PictureOverTheLimit_IsRefused(int width, int height)
+    {
+        var path = Write(Create(width, height, [Fill(0, 0, 1, 1, Red)]));
+
+        var e = Assert.Throws<AnimatedImageException>(() => Decode(path));
+
+        Assert.Contains($"{width}x{height}", e.Message);
+    }
+
+    [Fact]
+    public void Decode_ManyFrames_KeepsTheFirstMaxFrames()
+    {
+        var colours = new[] { Red, Green, Blue, White };
+        var path = Write(Create(1, 1, Enumerable.Range(0, AnimatedImageDecoder.MaxFrames + 5).Select(i => Fill(0, 0, 1, 1, colours[i % 4]))));
+
+        using var animation = Decode(path);
+
+        Assert.Equal(AnimatedImageDecoder.MaxFrames, animation.Frames.Count);
+        Assert.Equal(AnimatedImageDecoder.MaxFrames, animation.Durations.Count);
+        Assert.Equal(WhitePixel, animation.Frames[^1][0, 0]);
+    }
+
+    [Fact]
     public void Decode_Cancelled_DisposesTheFramesMadeSoFar()
     {
         var path = Write(Create(1, 1, [Fill(0, 0, 1, 1, Red), Fill(0, 0, 1, 1, Green), Fill(0, 0, 1, 1, Blue)]));
