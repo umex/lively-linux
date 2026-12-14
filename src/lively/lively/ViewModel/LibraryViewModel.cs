@@ -11,6 +11,7 @@ using lively.Core.Library;
 using lively.Helpers;
 using lively.Ipc;
 using lively.Models;
+using lively.Services;
 using Tmds.DBus.Protocol;
 
 namespace lively
@@ -21,6 +22,7 @@ namespace lively
 
         private readonly List<string> wallpaperScanFolders;
         private readonly ICoreClient? core;
+        private readonly IFileManager? fileManager;
         private readonly Action<Action> post;
         // Display id -> wallpaper folder, as reported by the core.
         private readonly Dictionary<string, string> running = new(StringComparer.Ordinal);
@@ -41,10 +43,12 @@ namespace lively
         /// How long <see cref="WallpaperVolume"/> must stay unchanged before it is written to the core;
         /// <see cref="DefaultVolumeDebounce"/> when null.
         /// </param>
+        /// <param name="fileManager">Serves Open File Location; the command reports that it is unavailable when null.</param>
         public LibraryViewModel(ICoreClient? core, IReadOnlyList<string> wallpaperScanFolders, Action<Action>? post = null,
-            TimeSpan? volumeDebounce = null)
+            TimeSpan? volumeDebounce = null, IFileManager? fileManager = null)
         {
             this.core = core;
+            this.fileManager = fileManager;
             this.post = post ?? (a => a());
             this.volumeDebounce = volumeDebounce ?? DefaultVolumeDebounce;
             this.wallpaperScanFolders = wallpaperScanFolders.ToList();
@@ -71,6 +75,7 @@ namespace lively
                 core.DisplaysChanged += (_, _) => this.post(() => _ = ReloadDisplaysAsync());
                 core.PausedChanged += (_, paused) => this.post(() => IsPaused = paused);
                 core.WallpaperUpdated += (_, e) => this.post(() => OnWallpaperUpdated(e.FolderPath));
+                core.WallpaperDeleted += (_, e) => this.post(() => OnWallpaperDeleted(e.FolderPath));
             }
         }
 
@@ -91,10 +96,14 @@ namespace lively
             {
                 if (SetProperty(ref _selectedItem, value))
                 {
+                    OnPropertyChanged(nameof(HasSelection));
                     NotifyCustomiseChanged();
                 }
             }
         }
+
+        /// <summary>True while a wallpaper is selected; the context menu's items need one.</summary>
+        public bool HasSelection => SelectedItem != null;
 
         public ObservableCollection<DisplayMonitor> Displays { get; } = new ObservableCollection<DisplayMonitor>();
 
@@ -422,9 +431,9 @@ namespace lively
 
         /// <summary>
         /// Imports the targets one after another through the core, adds each new wallpaper to the library and
-        /// selects it. Folders and .html/.htm files are imported as web pages, http(s) addresses are added as
-        /// URL wallpapers, anything else is imported as a video (the core reports what is wrong with it).
-        /// A failed target is reported and the next one is tried.
+        /// selects it. Folders and .html/.htm files are imported as web pages, .zip files as Lively wallpaper packages,
+        /// http(s) addresses are added as URL wallpapers, anything else is imported as a video (the core reports what is
+        /// wrong with it). A failed target is reported and the next one is tried.
         /// </summary>
         public async Task ImportFilesAsync(IReadOnlyList<string> paths)
         {
@@ -449,6 +458,7 @@ namespace lively
                 {
                     var folder = isAddress ? await core.AddUrlAsync(path)
                         : IsWebPage(path) ? await core.ImportWebAsync(path)
+                        : IsPackage(path) ? await core.ImportPackageAsync(path)
                         : await core.ImportVideoAsync(path);
                     AddImported(folder);
                     imported++;
@@ -519,6 +529,23 @@ namespace lively
             SelectedItem = item;
             return item;
         }
+
+        /// <summary>
+        /// Imports what was dropped on the library (<see cref="FileUris.DropTargets"/>) like <see cref="ImportFilesAsync"/>;
+        /// says what can be dropped when nothing usable was.
+        /// </summary>
+        public Task ImportDroppedAsync(IReadOnlyList<string> targets)
+        {
+            if (targets.Count == 0)
+            {
+                StatusMessage = "Nothing to import: drop videos, web pages, page folders, Lively .zip packages or a web address.";
+                return Task.CompletedTask;
+            }
+            return ImportFilesAsync(targets);
+        }
+
+        private static bool IsPackage(string path) =>
+            Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(path);
 
         private static bool IsWebPage(string path)
         {
@@ -619,6 +646,113 @@ namespace lively
             }
             NotifyCustomiseChanged();
         }
+
+        /// <summary>Removes the tile of a deleted wallpaper folder (and its selection).</summary>
+        private void OnWallpaperDeleted(string folder)
+        {
+            var item = LibraryItems.FirstOrDefault(x => SameFolder(x.LivelyInfoFolderPath, folder));
+            if (item == null)
+            {
+                return;
+            }
+            if (ReferenceEquals(SelectedItem, item))
+            {
+                SelectedItem = null;
+            }
+            LibraryItems.Remove(item);
+            NotifyCustomiseChanged();
+        }
+
+        #region library actions
+
+        /// <summary>Default file name of an exported wallpaper: its folder's name with .zip.</summary>
+        public static string ExportFileName(LibraryModel item) =>
+            Path.GetFileName(Path.TrimEndingDirectorySeparator(item.LivelyInfoFolderPath)) + ".zip";
+
+        /// <summary>Writes the wallpaper as a Lively .zip package to <paramref name="path"/> through the core. Errors go to the status line.</summary>
+        public async Task ExportWallpaperAsync(LibraryModel item, string path)
+        {
+            if (core == null)
+            {
+                StatusMessage = "lively-daemon is not reachable.";
+                return;
+            }
+            StatusMessage = $"Exporting \"{item.Title}\"…";
+            try
+            {
+                await core.ExportWallpaperAsync(item.LivelyInfoFolderPath, path);
+                StatusMessage = $"Exported \"{item.Title}\" to {path}.";
+            }
+            catch (Exception e)
+            {
+                Logger.Error($"Export of {item.LivelyInfoFolderPath} to {path} failed: {Describe(e)}");
+                StatusMessage = $"Could not export \"{item.Title}\": {Describe(e)}";
+            }
+        }
+
+        /// <summary>
+        /// Deletes the wallpaper (the selected one when null) through the core, which closes it where it runs; the tile
+        /// goes when the core reports it deleted. Errors go to the status line.
+        /// </summary>
+        [RelayCommand]
+        private async Task DeleteWallpaper(LibraryModel? item)
+        {
+            item ??= SelectedItem;
+            if (item == null)
+            {
+                StatusMessage = "Select a wallpaper first.";
+                return;
+            }
+            if (core == null)
+            {
+                StatusMessage = "lively-daemon is not reachable.";
+                return;
+            }
+            try
+            {
+                await core.DeleteWallpaperAsync(item.LivelyInfoFolderPath);
+                StatusMessage = $"Deleted \"{item.Title}\".";
+            }
+            catch (Exception e)
+            {
+                Logger.Error($"Delete of {item.LivelyInfoFolderPath} failed: {Describe(e)}");
+                StatusMessage = $"Could not delete \"{item.Title}\": {Describe(e)}";
+            }
+        }
+
+        /// <summary>
+        /// Shows the wallpaper (the selected one when null) in the file manager: its folder, or its file when the
+        /// LivelyInfo.json names the file by an absolute path.
+        /// </summary>
+        [RelayCommand]
+        private async Task OpenFileLocation(LibraryModel? item)
+        {
+            item ??= SelectedItem;
+            if (item == null)
+            {
+                StatusMessage = "Select a wallpaper first.";
+                return;
+            }
+            if (fileManager == null)
+            {
+                StatusMessage = "No file manager is available.";
+                return;
+            }
+            var path = item.LivelyInfo.IsAbsolutePath && item.FilePath != null && File.Exists(item.FilePath)
+                ? item.FilePath
+                : item.LivelyInfoFolderPath;
+            try
+            {
+                await fileManager.ShowItemAsync(path);
+            }
+            catch (Exception e)
+            {
+                Logger.Error($"Showing {path} failed: {e}");
+                StatusMessage = "Could not open the file manager: " + e.Message;
+            }
+        }
+
+        #endregion //library actions
 
         #region properties
 

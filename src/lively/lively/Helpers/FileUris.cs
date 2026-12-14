@@ -65,6 +65,52 @@ namespace lively.Helpers
             return targets;
         }
 
+        /// <summary>
+        /// Import targets of a drag and drop: the dropped local files and folders, then those named by the dropped text.
+        /// Each text line (text/uri-list or plain text; "#" lines are comments) may be a file:// URI, an http(s) address
+        /// or an absolute path of an existing file or folder; other lines are ignored. Duplicates are dropped.
+        /// </summary>
+        public static IReadOnlyList<string> DropTargets(IEnumerable<string> localPaths, string? text)
+        {
+            var targets = new List<string>();
+            void Add(string target)
+            {
+                if (!targets.Contains(target, StringComparer.Ordinal))
+                {
+                    targets.Add(target);
+                }
+            }
+
+            foreach (var path in localPaths)
+            {
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    Add(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+                }
+            }
+            foreach (var raw in (text ?? string.Empty).Split('\n'))
+            {
+                var line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith('#'))
+                {
+                    continue;
+                }
+                if (IsWebAddress(line))
+                {
+                    Add(line);
+                }
+                else if (line.StartsWith("file:", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(line, UriKind.Absolute, out var uri) && uri.IsFile)
+                {
+                    Add(Path.TrimEndingDirectorySeparator(uri.LocalPath));
+                }
+                else if (Path.IsPathRooted(line) && (File.Exists(line) || Directory.Exists(line)))
+                {
+                    Add(Path.TrimEndingDirectorySeparator(Path.GetFullPath(line)));
+                }
+            }
+            return targets;
+        }
+
         /// <summary>Whether the target starts with http:// or https:// (ignoring case); the core validates the rest.</summary>
         public static bool IsWebAddress(string target) =>
             target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || target.StartsWith("https://", StringComparison.OrdinalIgnoreCase);

@@ -72,7 +72,8 @@ namespace lively
             services.AddSingleton(sp => new LibraryViewModel(
                 sp.GetService<ICoreClient>(),
                 LibraryScanner.DefaultScanFolders,
-                action => Dispatcher.UIThread.Post(action)));
+                action => Dispatcher.UIThread.Post(action),
+                fileManager: new FreedesktopFileManager(connection)));
             services.AddTransient<MainWindow>();
             return services.BuildServiceProvider();
         }

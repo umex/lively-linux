@@ -13,7 +13,7 @@ namespace lively.Services
     /// <summary>
     /// org.freedesktop.Application on <see cref="Constants.DBus.UiObjectPath"/>: a second launch of the UI
     /// calls Activate, which brings the existing main window to the front, or Open with file:// URIs of
-    /// videos, web pages and page folders, or http(s) addresses, to import.
+    /// videos, web pages, page folders and Lively .zip packages, or http(s) addresses, to import.
     /// </summary>
     /// <remarks>Construct on the UI thread: method calls are dispatched to the SynchronizationContext captured here.</remarks>
     internal sealed class ApplicationActivationHandler : DBusHandler, IApplicationHandler
