@@ -11,7 +11,7 @@ Lively Linux runs as three kinds of processes:
  CoreClient ── D-Bus calls ─────┼───► CoreDBusServer ── WallpaperService ──► lively-player-mpv (DP-1)
             ◄─ D-Bus signals ───┼──── (WallpaperChanged, DisplaysChanged,   ├─► lively-player-web (DP-3)
                                 │      Error, PausedChanged,                │   JSON lines on stdin/stdout
- second `lively` ── Activate ───┘      WallpaperUpdated,                    └── one process per display
+ second `lively` ── Activate ───┘      WallpaperUpdated, WallpaperDeleted,  └── one process per display
                     or Open            WallpaperPropertiesChanged)
 ```
 
@@ -19,8 +19,9 @@ Lively Linux runs as three kinds of processes:
   `lively-daemon` owns the daemon bus name (D-Bus activation, else it starts the daemon itself,
   see [Start-up](#start-up)), then talks to it over the session bus.
 - **lively-daemon** hosts `lively.Core`: displays, settings, the wallpaper layout, the import of
-  videos, web pages and website addresses, the users' `LivelyProperties.json` values, the
-  now-playing track of MPRIS players and the player processes. It keeps running when the UI is
+  videos, web pages, website addresses and Lively packages, the export and deletion of wallpapers,
+  the users' `LivelyProperties.json` values, the now-playing track of MPRIS players and the player
+  processes. It keeps running when the UI is
   closed.
 - **Players** render one wallpaper on one display or, for a [span](#core1-methods-and-signals)
   wallpaper, one web page across all displays:
@@ -68,6 +69,9 @@ handlers in `lively.Core` and `lively`). The constants live in `lively.Common/Co
 | `ImportVideo` | `s` (path) → `s` (folder) | Copies the video at the absolute `path` into a new folder under `library/wallpapers` (with `thumbnail.jpg` and a `LivelyInfo.json` of type `video`) and returns that folder. The folder name is the file name in lower case `a-z0-9-` (at most 60 characters), with `-2`, `-3`, … when taken. Needs `ffmpeg` and `ffprobe` on the daemon's PATH. No signal is sent; the caller adds the folder to its library. |
 | `ImportWeb` | `s` (path) → `s` (folder) | Copies a web page into a new folder under `library/wallpapers` and returns that folder. An `.html`/`.htm` file is copied alone. A folder is copied with its subfolders; its page is `index.html`, else `index.htm`, else its only top-level HTML file (none or several is an error). The title is the page's `<title>` (first 64 KiB, at most 100 characters), else the file or folder name. A folder that already has a `LivelyInfo.json` of type `web` or `webaudio` keeps it (other types are refused). A folder that is or contains the library is refused. Symbolic links to directories, and links that leave the folder, are skipped. `LivelyInfo.json` is written last, without a thumbnail. |
 | `AddUrl` | `s` (url) → `s` (folder) | Adds an absolute `http`/`https` address with a host as a new `url` wallpaper (`FileName` is the normalized address, the title is host and path) and returns its folder. No network access. Addresses with a user name or password are refused; error messages and logs never contain them. The same address twice gives two folders. |
+| `ImportPackage` | `s` (path) → `s` (folder) | Extracts the Lively wallpaper package (`.zip`) at the absolute `path` into a new folder under `library/wallpapers` and returns that folder ([Wallpaper packages](#wallpaper-packages)). Only `video`, `gif`, `web`, `webaudio` and `url` wallpapers are accepted. The folder name is the title in lower case `a-z0-9-`, with `-2`, `-3`, … when taken. No signal is sent; the caller adds the folder to its library. |
+| `ExportWallpaper` | `ss` (folder, path) → | Writes the wallpaper in `folder` as a Lively wallpaper package to the absolute `path`, replacing an existing file. The folder is not changed. |
+| `DeleteWallpaper` | `s` (folder) → | Closes the wallpaper in `folder` on every display it runs on (`span` included), removes it from the layout (also entries of unplugged displays) and its [copies of the properties](#the-users-copy), deletes the folder and sends `WallpaperDeleted`. Only folders directly in `library/wallpapers` or `library/saveData/wptmp` that have a `LivelyInfo.json`. |
 | `GetWallpaperProperties` | `s` (display) → `s` (properties) | The `LivelyProperties.json` text of the wallpaper running on `display` (or `span`), with the user's values for that display ([the display's copy](#the-users-copy)). |
 | `SetWallpaperProperty` | `sss` (display, name, value) → | Sets property `name` from `value`, a JSON literal ([value types](#value-types); `null` presses a button), saves it in the display's copy (not for buttons) and sends the `lp_*` message to that display's player only. |
 | `ResetWallpaperProperties` | `s` (display) → | Replaces the display's copy with the wallpaper's own file and sends the player `lp_button` `lively_default_settings_reload` with `IsDefault:true`, so the page gets every default again. |
@@ -77,6 +81,7 @@ handlers in `lively.Core` and `lively`). The constants live in `lively.Common/Co
 | signal `Error` | `ss` (display, message) | A player failed to load or exited unexpectedly (`span` for a span wallpaper). |
 | signal `PausedChanged` | `b` (paused) | The paused state changed (sent only on a change). |
 | signal `WallpaperUpdated` | `s` (folder) | The `LivelyInfo.json` of a wallpaper folder changed; reload that folder. Sent when a web wallpaper got its thumbnail ([Thumbnails](#thumbnails-of-web-wallpapers)). |
+| signal `WallpaperDeleted` | `s` (folder) | `DeleteWallpaper` deleted the wallpaper folder (absolute, no trailing `/`); remove its tile. Sent after the `WallpaperChanged(display, "")` signals of the displays it ran on. |
 | signal `WallpaperPropertiesChanged` | `s` (display) | A property of the wallpaper on `display` was set, a button pressed, or the properties were reset (by any client); call `GetWallpaperProperties`. |
 
 Rules:
@@ -89,7 +94,7 @@ Rules:
   output is not listed, it is the output at (0, 0), else the first by (y, x, id). KWin in Plasma 6.8
   advertises `kde_output_order_v1` only.
 - `folder` must be an absolute path to a folder that contains `LivelyInfo.json`; a trailing `/` is
-  ignored. It does not have to be inside the library.
+  ignored. It does not have to be inside the library, except for `DeleteWallpaper`.
 - The display id is the Wayland output name (`DP-1`, `HDMI-A-1`, ...). Scale is the integer
   `wl_output` scale, sent as a double so that fractional scales fit later.
 - The layout (`WallpaperLayout.json`) is the user's intent. At start the daemon restores every
@@ -127,15 +132,15 @@ Rules:
 
 | Error name | When |
 | --- | --- |
-| `io.github.lively_linux.Error.WallpaperNotFound` | The folder is relative, missing, or has no readable `LivelyInfo.json`. |
+| `io.github.lively_linux.Error.WallpaperNotFound` | The folder is relative, missing, or has no readable `LivelyInfo.json`. For `DeleteWallpaper` also a folder that is not directly in a library folder, or is hidden (its name starts with `.`). |
 | `io.github.lively_linux.Error.DisplayNotFound` | No display with that id is connected (or `""` or `span` and no display at all). |
 | `io.github.lively_linux.Error.PlayerFailed` | The wallpaper file is missing, the player could not start, reported `Success:false`, exited early, or did not load within 15 s. |
 | `io.github.lively_linux.Error.InvalidSettings` | `SetSettings` got malformed JSON or not a JSON object. |
-| `io.github.lively_linux.Error.ImportFailed` | `ImportVideo` got a relative or missing path, the file has no video stream, or ffmpeg/ffprobe is missing or failed; `ImportWeb` found no usable page or a refused folder; `AddUrl` got no absolute http(s) address. Nothing is left in the library. |
+| `io.github.lively_linux.Error.ImportFailed` | `ImportVideo` got a relative or missing path, the file has no video stream, or ffmpeg/ffprobe is missing or failed; `ImportWeb` found no usable page or a refused folder; `AddUrl` got no absolute http(s) address; `ImportPackage` got a relative or missing path, a file that is not a zip, a zip without a top-level `LivelyInfo.json`, of a type that cannot be played (the message names it), too large, with an entry outside its folder, or whose wallpaper file is missing or named by an absolute path. Nothing is left in the library. |
 | `io.github.lively_linux.Error.NoProperties` | No wallpaper runs on the display, or it has no (valid) `LivelyProperties.json`. |
 | `io.github.lively_linux.Error.InvalidProperty` | `SetWallpaperProperty` got an unknown or read-only property (label, unknown type), a value that is empty or not one JSON literal, or one the property does not accept. |
 | `io.github.lively_linux.Error.NotSupported` | `SetWallpaper` on `span` with a wallpaper that is not `web`, `webaudio` or `url` (`Only web wallpapers (web, webaudio, url) can span all displays; "<title>" is a <type> wallpaper.`). Nothing is closed. |
-| `io.github.lively_linux.Error.Failed` | Anything else, for example a call that arrives while the daemon shuts down. |
+| `io.github.lively_linux.Error.Failed` | `ExportWallpaper` got a path that is relative, in a missing folder, a folder, or inside the wallpaper folder, or writing failed; `DeleteWallpaper` could not move the folder (nothing was changed). Anything else, for example a call that arrives while the daemon shuts down. |
 
 ### Settings JSON
 
@@ -159,7 +164,65 @@ by another client shows in the UI after its next start.
 Method calls run on the thread pool, so a `SetWallpaper` waiting for its player does not block
 other calls. Wallpaper changes are serialized in the daemon: a second `SetWallpaper` waits for the
 first. The player load timeout (15 s) stays below the usual D-Bus client call timeout
-(25 s in libdbus, sd-bus and busctl).
+(25 s in libdbus, sd-bus and busctl). Imports and exports have no time limit of their own: a large
+video or package can take longer than that client timeout (`busctl --timeout=300 …`); the UI waits
+without a limit. `DeleteWallpaper` waits for the wallpaper's players to close, which is serialized
+with the other wallpaper changes.
+
+### Wallpaper packages
+
+A Lively wallpaper package is a `.zip` with the files of a wallpaper folder at its top level, among
+them `LivelyInfo.json`: the layout upstream Lively's Export writes and its Import reads. The
+`LivelyInfo.json` of upstream keeps `Type` as a number: 0 `app`, 1 `web`, 2 `webaudio`, 3 `url`,
+4 `bizhawk`, 5 `unity`, 6 `godot`, 7 `video`, 8 `gif`, 9 `unityaudio`, 10 `videostream`,
+11 `picture`.
+
+`ImportPackage`:
+
+- Refuses a zip with more than 20 000 entries, more than 8 GiB of data once extracted (counted from
+  the headers first and again while extracting), or encrypted entries.
+- Needs `LivelyInfo.json` at the top level (any letter case; it is renamed to `LivelyInfo.json`). A
+  zip whose `LivelyInfo.json` is one folder down (GitHub's "Download ZIP" puts everything in
+  `<repository>-<branch>/`) is refused with a message that names that folder; zip the folder's
+  contents instead (`cd WebGL-Fluid-Simulation-lively && zip -r ../fluid.zip .`).
+- Extracts into a hidden work folder `library/wallpapers/.import-<id>`. An entry that would land
+  outside it (`../…`, `/…`) fails the import. Symbolic links in the zip become plain files.
+- Checks the extracted `LivelyInfo.json`: `Type` must be `video`, `gif`, `web`, `webaudio` or `url`;
+  `app`, `unity`, `godot`, `bizhawk`, `unityaudio`, `videostream`, `picture` and unknown numbers are
+  refused. For `url`, `FileName` must be an http(s) address without a user name or password
+  (as for `AddUrl`). For the others, `IsAbsolutePath` must be false and `FileName` a relative path
+  of a file in the package.
+- Drops a `Thumbnail` or `Preview` that is not a file in the package, and uses the zip's file name
+  when `Title` is empty; only then is `LivelyInfo.json` rewritten. A web wallpaper without a
+  thumbnail gets one the first time it runs ([Thumbnails](#thumbnails-of-web-wallpapers)).
+- Renames the work folder to its final name. On any failure, the work folder is removed.
+
+Library scans skip hidden folders (names starting with `.`), so work folders never show as
+wallpapers.
+
+`ExportWallpaper` writes every file of the folder (subfolders included, symbolic links skipped) with
+paths relative to the folder, to a hidden `.<name>.<id>.part` file next to `path`, and renames it to
+`path` when complete. A wallpaper whose `LivelyInfo.json` names its file by an absolute path (upstream's
+old auto-generated tiles) gets that file and a `LivelyProperties.json` beside it in the zip, and a
+`LivelyInfo.json` that names them relatively (`IsAbsolutePath` false, thumbnail and preview by file
+name); the folder's own `LivelyInfo.json` is not changed.
+
+`DeleteWallpaper` first renames the folder to a hidden `.delete-<id>` in the same library folder, so
+that it can no longer be set or restored, then closes its players (`WallpaperChanged(display, "")`
+for each), removes its layout entries and the `library/saveData/wpdata/<folder name>` copies of its
+properties, deletes the renamed folder and sends `WallpaperDeleted(folder)`. Failures after the
+rename are logged and leave a hidden folder behind; the wallpaper is gone from the library either
+way. The copies of the properties are kept by folder name, so a wallpaper with the same folder name
+in the other library folder loses its copies too.
+
+The UI's Library page uses these methods: **Import…** and drag and drop send `.zip` files to
+`ImportPackage` (dropped files and folders are imported like **Import…**, dropped `http(s)` text or
+URIs with `AddUrl`). The context menu of a tile has **About** (title, author, description, licence,
+contact, type and folder from `LivelyInfo.json`), **Set Wallpaper**, **Customise Wallpaper**,
+**Open File Location** (`org.freedesktop.FileManager1.ShowItems` with the folder, or the file of an
+absolute-path wallpaper; `xdg-open` on the folder when no file manager answers), **Export Lively
+.zip…** (a save dialog; the default name is the folder name with `.zip`) and **Delete Wallpaper…**
+(after a confirmation; the tile goes when `WallpaperDeleted` arrives).
 
 ## Single instance
 
@@ -172,8 +235,8 @@ first. The player load timeout (15 s) stays below the usual D-Bus client call ti
   with code 0. The first instance shows and activates its window. With file arguments
   (`lively ~/Videos/rain.mp4`, paths, `file://` URIs or `http(s)://` addresses) the second instance
   calls `Open` with their URIs instead (`file://` for paths, addresses unchanged), and the first
-  instance imports them: folders and `.html`/`.htm` files with `ImportWeb`, addresses with
-  `AddUrl`, everything else with `ImportVideo`. The first instance imports its own arguments the
+  instance imports them: folders and `.html`/`.htm` files with `ImportWeb`, `.zip` files with
+  `ImportPackage`, addresses with `AddUrl`, everything else with `ImportVideo`. The first instance imports its own arguments the
   same way once the daemon is reachable. Other URI schemes are ignored. Without a session bus the
   UI starts anyway, without single-instance handling and without wallpapers.
 
@@ -240,6 +303,10 @@ busctl --user call $D ImportVideo s ~/Videos/rain.mp4
 busctl --user call $D ImportWeb s ~/pages/aurora.html
 busctl --user call $D AddUrl s https://webglsamples.org/aquarium/aquarium.html
 # s "/home/user/.local/share/lively-wallpaper/library/wallpapers/webglsamples-org-aquarium-aquarium-html"
+busctl --user --timeout=300 call $D ImportPackage s ~/Downloads/fluid.zip
+# s "/home/user/.local/share/lively-wallpaper/library/wallpapers/fluid-simulation"
+busctl --user --timeout=300 call $D ExportWallpaper ss ~/.local/share/lively-wallpaper/library/wallpapers/rain ~/rain.zip
+busctl --user call $D DeleteWallpaper s ~/.local/share/lively-wallpaper/library/wallpapers/rain
 busctl --user call $D Quit
 busctl --user monitor io.github.lively_linux.Daemon          # watch calls and signals
 busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
