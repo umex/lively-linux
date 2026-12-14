@@ -173,6 +173,43 @@ namespace lively.Core.Wallpapers
             }
         }
 
+        public async Task CloseFolderAsync(string folderPath)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(folderPath);
+            var folder = NormalizeFolder(folderPath);
+
+            await gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                ThrowIfShutdown();
+                List<IWallpaperPlayer> closed;
+                bool layoutChanged;
+                lock (players)
+                {
+                    closed = players.Where(p => NormalizeFolder(p.Model.LivelyInfoFolderPath) == folder).ToList();
+                    players.RemoveAll(closed.Contains);
+                    layoutChanged = layout.RemoveAll(x => NormalizeFolder(x.LivelyInfoPath) == folder) > 0;
+                }
+                if (closed.Count > 0)
+                {
+                    Logger.Info($"Closing {folder} on {string.Join(", ", closed.Select(p => p.Screen.Id))}.");
+                }
+                await Task.WhenAll(closed.Select(CloseQuietlyAsync)).ConfigureAwait(false);
+                if (layoutChanged)
+                {
+                    SaveLayout();
+                }
+                foreach (var player in closed)
+                {
+                    RaiseChanged(player.Screen.Id, null);
+                }
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
         public async Task RestoreWallpaperAsync(CancellationToken ct = default)
         {
             await gate.WaitAsync(ct).ConfigureAwait(false);
@@ -547,6 +584,19 @@ namespace lively.Core.Wallpapers
         {
             var displays = displayManager.Displays;
             return displays.Count == 0 ? null : SpanDisplay.From(displays);
+        }
+
+        /// <summary>The folder as an absolute path without a trailing separator, the form folders are compared in.</summary>
+        private static string NormalizeFolder(string folder)
+        {
+            try
+            {
+                return Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return folder;
+            }
         }
 
         private IWallpaperPlayer? Find(string displayId)

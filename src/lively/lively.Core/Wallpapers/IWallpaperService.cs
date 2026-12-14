@@ -86,6 +86,14 @@ namespace lively.Core.Wallpapers
         /// <summary>Closes every wallpaper and clears the layout.</summary>
         Task CloseAllWallpapersAsync();
 
+        /// <summary>
+        /// Closes every wallpaper running from <paramref name="folderPath"/> (the span one included) and removes the
+        /// folder from the layout, also from entries of displays that are not connected. Used before the folder is
+        /// deleted.
+        /// </summary>
+        /// <param name="folderPath">Absolute wallpaper folder; a trailing separator is ignored.</param>
+        Task CloseFolderAsync(string folderPath);
+
         /// <summary>Starts the layout's wallpapers on the displays that are present and not running one.</summary>
         Task RestoreWallpaperAsync(CancellationToken ct = default);
 
