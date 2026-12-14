@@ -97,6 +97,7 @@ namespace lively
                 if (SetProperty(ref _selectedItem, value))
                 {
                     OnPropertyChanged(nameof(HasSelection));
+                    OnPropertyChanged(nameof(CanExportOrDeleteSelected));
                     NotifyCustomiseChanged();
                 }
             }
@@ -104,6 +105,9 @@ namespace lively
 
         /// <summary>True while a wallpaper is selected; the context menu's items need one.</summary>
         public bool HasSelection => SelectedItem != null;
+
+        /// <summary>True while a wallpaper is selected and the core is reachable: Export and Delete need both.</summary>
+        public bool CanExportOrDeleteSelected => HasSelection && IsCoreAvailable;
 
         public ObservableCollection<DisplayMonitor> Displays { get; } = new ObservableCollection<DisplayMonitor>();
 
@@ -144,7 +148,13 @@ namespace lively
         public bool IsCoreAvailable
         {
             get { return _isCoreAvailable; }
-            private set { SetProperty(ref _isCoreAvailable, value); }
+            private set
+            {
+                if (SetProperty(ref _isCoreAvailable, value))
+                {
+                    OnPropertyChanged(nameof(CanExportOrDeleteSelected));
+                }
+            }
         }
 
         private bool _isPaused;

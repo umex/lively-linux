@@ -14,6 +14,8 @@ namespace lively.Views.Pages
 {
     public partial class LibraryPage : UserControl
     {
+        private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
+
         private static readonly string[] VideoPatterns = ["*.mp4", "*.webm", "*.mkv", "*.mov", "*.m4v", "*.avi"];
         private static readonly string[] WebPatterns = ["*.html", "*.htm"];
 
@@ -142,7 +144,7 @@ namespace lively.Views.Pages
             var paths = folders.Select(f => f.TryGetLocalPath()).OfType<string>().ToList();
             await vm.ImportFilesAsync(paths);
         }
-    
+
         #region drag and drop
 
         private static bool CanImport(DragEventArgs e) =>
@@ -169,11 +171,25 @@ namespace lively.Views.Pages
             {
                 return;
             }
-            // Read before the first await: the data is only valid during the event.
-            var paths = (e.DataTransfer.TryGetFiles() ?? []).Select(f => f.TryGetLocalPath()).OfType<string>().ToList();
-            var text = e.DataTransfer.Contains(DataFormat.Text) ? e.DataTransfer.TryGetText() : null;
-            // ImportDroppedAsync reports its own errors in the status line.
-            await vm.ImportDroppedAsync(FileUris.DropTargets(paths, text));
+            try
+            {
+                // Read before the first await: the data is only valid during the event.
+                var paths = (e.DataTransfer.TryGetFiles() ?? []).Select(f => f.TryGetLocalPath()).OfType<string>().ToList();
+                var text = e.DataTransfer.Contains(DataFormat.Text) ? e.DataTransfer.TryGetText() : null;
+                // ImportDroppedAsync reports the import's own errors in the status line.
+                await vm.ImportDroppedAsync(FileUris.DropTargets(paths, text));
+            }
+            catch (Exception ex)
+            {
+                ReportFailure(vm, "Could not import what was dropped", ex);
+            }
+        }
+
+        /// <summary>Logs an unexpected failure of an event handler and shows it in the status line.</summary>
+        private static void ReportFailure(LibraryViewModel vm, string what, Exception e)
+        {
+            Logger.Error($"{what}: {e}");
+            vm.StatusMessage = $"{what}: {e.Message}";
         }
 
         #endregion //drag and drop
@@ -224,8 +240,15 @@ namespace lively.Views.Pages
             (Resources["DeleteFlyout"] as Flyout)?.Hide();
             if (DataContext is LibraryViewModel vm && (sender as Control)?.DataContext is LibraryModel item)
             {
-                // DeleteWallpaperAsync reports its own errors in the status line; the tile goes on WallpaperDeleted.
-                await vm.DeleteWallpaperCommand.ExecuteAsync(item);
+                try
+                {
+                    // DeleteWallpaper reports the core's errors in the status line; the tile goes on WallpaperDeleted.
+                    await vm.DeleteWallpaperCommand.ExecuteAsync(item);
+                }
+                catch (Exception ex)
+                {
+                    ReportFailure(vm, $"Could not delete \"{item.Title}\"", ex);
+                }
             }
         }
 
@@ -236,21 +259,28 @@ namespace lively.Views.Pages
             {
                 return;
             }
-            var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+            try
             {
-                Title = "Export Lively .zip",
-                SuggestedFileName = LibraryViewModel.ExportFileName(item),
-                DefaultExtension = "zip",
-                FileTypeChoices = [PackageFiles],
-                ShowOverwritePrompt = true,
-            });
-            var path = file?.TryGetLocalPath();
-            if (path == null)
-            {
-                return;
+                var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = "Export Lively .zip",
+                    SuggestedFileName = LibraryViewModel.ExportFileName(item),
+                    DefaultExtension = "zip",
+                    FileTypeChoices = [PackageFiles],
+                    ShowOverwritePrompt = true,
+                });
+                var path = file?.TryGetLocalPath();
+                if (path == null)
+                {
+                    return;
+                }
+                // ExportWallpaperAsync reports the core's errors in the status line.
+                await vm.ExportWallpaperAsync(item, path);
             }
-            // ExportWallpaperAsync reports its own errors in the status line.
-            await vm.ExportWallpaperAsync(item, path);
+            catch (Exception ex)
+            {
+                ReportFailure(vm, $"Could not export \"{item.Title}\"", ex);
+            }
         }
 
         #endregion //context menu
