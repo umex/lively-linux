@@ -21,6 +21,9 @@
       <TabItem Header="Library">
         <pages:LibraryPage/>
       </TabItem>
+      <TabItem Header="Settings">
+        <pages:SettingsPage/>
+      </TabItem>
       <TabItem Header="About">
         <pages:AboutPage/>
       </TabItem>

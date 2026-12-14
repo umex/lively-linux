@@ -1,0 +1,75 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+             x:Class="lively.Views.Pages.SettingsPage"
+             xmlns:vm="clr-namespace:lively;assembly=lively"
+             x:DataType="vm:SettingsViewModel">
+
+  <UserControl.Styles>
+    <Style Selector="TextBlock.description">
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="Foreground" Value="#BFFFFFFF"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style Selector="TextBlock.header">
+      <Setter Property="FontSize" Value="16"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Margin" Value="0,8,0,0"/>
+    </Style>
+  </UserControl.Styles>
+
+  <ScrollViewer>
+    <StackPanel Margin="24,0,24,24" MaxWidth="760" HorizontalAlignment="Left" Spacing="16">
+      <TextBlock FontSize="25" FontWeight="Medium" Text="Settings"/>
+      <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" Foreground="#BFFFFFFF"
+                 IsVisible="{Binding StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+
+      <StackPanel Spacing="16" IsEnabled="{Binding IsCoreAvailable}">
+        <TextBlock Classes="header" Text="General"/>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24">
+          <StackPanel Spacing="2">
+            <TextBlock Text="Start at login"/>
+            <TextBlock Classes="description"
+                       Text="Start lively-daemon when you log in; it brings back the wallpapers that ran last."/>
+          </StackPanel>
+          <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding Startup}"/>
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24">
+          <StackPanel Spacing="2">
+            <TextBlock Text="Show tray icon"/>
+            <TextBlock Classes="description"
+                       Text="Show lively-daemon's icon in the system tray. The tray icon is not there yet; the choice is kept for it."/>
+          </StackPanel>
+          <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding ShowTrayIcon}"/>
+        </Grid>
+
+        <TextBlock Classes="header" Text="Wallpaper"/>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24">
+          <StackPanel Spacing="2">
+            <TextBlock Text="Wallpaper volume"/>
+            <TextBlock Classes="description"
+                       Text="The same as the volume slider on the Library page. Video wallpapers play at this level; web wallpapers can only be muted (0) or play at full volume (any other level)."/>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <Slider Width="200" VerticalAlignment="Center" Minimum="0" Maximum="100"
+                    SmallChange="1" LargeChange="10" TickFrequency="1" IsSnapToTickEnabled="True"
+                    Value="{Binding WallpaperVolume}"/>
+            <TextBlock MinWidth="24" VerticalAlignment="Center" Text="{Binding WallpaperVolume}"/>
+          </StackPanel>
+        </Grid>
+
+        <TextBlock Classes="header" Text="Library"/>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24">
+          <StackPanel Spacing="2">
+            <TextBlock Text="Animated previews"/>
+            <TextBlock Classes="description"
+                       Text="Play a wallpaper's animated preview on its tile while the pointer is over it."/>
+          </StackPanel>
+          <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding AnimatedPreviews}"/>
+        </Grid>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

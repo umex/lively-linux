@@ -234,6 +234,21 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
+    public void SetUnavailable_BeforeTheFirstRead_EndsConnecting()
+    {
+        var store = CreateStore();
+        var raised = 0;
+        store.AvailableChanged += (_, _) => raised++;
+
+        Assert.True(store.IsConnecting);
+        store.SetUnavailable();
+
+        Assert.False(store.IsConnecting);
+        Assert.False(store.IsAvailable);
+        Assert.Equal(1, raised);
+    }
+
+    [Fact]
     public async Task SetUnavailable_RaisesAvailableChanged()
     {
         var store = CreateStore();
