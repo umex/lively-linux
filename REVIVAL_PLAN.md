@@ -450,8 +450,8 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#wallpaper-packages
   and the signal `WallpaperDeleted(folder)`. No new error names: import failures are
   `ImportFailed`, a folder that is not a library wallpaper is `WallpaperNotFound`, a failed export
   or move is `Failed`.
-- Import (`PackageImporter`): a `.zip` with `LivelyInfo.json` at its top level (any letter case),
-  as upstream exports them. At most 20 000 entries and 8 GiB once extracted (checked from the
+- Import (`PackageImporter`): a `.zip` with one `LivelyInfo.json` at its top level (any letter
+  case; two that differ only in case are refused), as upstream exports them. At most 20 000 entries and 8 GiB once extracted (checked from the
   headers, and the bytes counted again while extracting, so a header that lies is caught too);
   encrypted entries and entries that would land outside the folder are refused. The package is
   extracted into a hidden `library/wallpapers/.import-<id>`, checked, and renamed to a folder named
@@ -465,30 +465,38 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#wallpaper-packages
   folders.
 - Export (`PackageExporter`): the folder's files at the zip's top level (symbolic links skipped),
   written to a hidden temporary file next to the target and renamed over it. An absolute-path
-  wallpaper gets its file (and a `LivelyProperties.json` beside it) and a relative
-  `LivelyInfo.json` in the zip; the library folder is not changed.
+  video or GIF wallpaper gets its file (and a `LivelyProperties.json` beside it) and a relative
+  `LivelyInfo.json` in the zip; the library folder is not changed. An absolute-path web page is
+  refused, as its other files are unknown.
 - Delete (`WallpaperDeleter`): only folders with a `LivelyInfo.json` directly in
   `library/wallpapers` or `library/saveData/wptmp`. The folder is first renamed to a hidden
   `.delete-<id>`, so it cannot be set or restored meanwhile; then the wallpaper service closes it
   on every display (span included, normal `WallpaperChanged(display, "")`) and drops it from the
   layout (also entries of unplugged displays), its `saveData/wpdata/<folder>` copies are removed,
-  the folder is deleted and `WallpaperDeleted` is sent.
+  the folder is deleted (a symbolic link loses the link only) and `WallpaperDeleted` is sent, also
+  when a step after the rename failed. A `SetWallpaper` that waited for its turn meanwhile fails
+  with `WallpaperNotFound`. At start the daemon sweeps the `.import-*` and `.delete-*` folders
+  that a crash or a failed removal left behind.
 - UI: `.zip` files go to `ImportPackage` (Import… dialog, `lively pack.zip`, `Open`); drag and drop
   onto the library with an overlay (files and folders as Import…, dropped http(s) text or URIs as
   Add URL); the tile's context menu has About (a flyout with title, author, description, licence,
   contact, type and folder), Set, Customise, Open File Location
   (`org.freedesktop.FileManager1.ShowItems`, `xdg-open` on the folder as fallback), Export Lively
   .zip… (save dialog, default name = folder name) and Delete Wallpaper… (confirmation flyout; the
-  tile goes on `WallpaperDeleted`), all disabled without a selection. "Preview Wallpaper" is gone
+  tile goes on `WallpaperDeleted`), all disabled without a selection, Export and Delete also while
+  the daemon is not reachable. "Preview Wallpaper" is gone
   (the preview comes to the tile in 5.2). The sidebar tabs are "Library" and "About".
 - Tests: importer (valid packages of each type, missing or nested `LivelyInfo.json`, traversal and
   absolute entries, every refused type, size and entry caps, name clash, clean-up on failure and
-  cancellation), exporter (round trips, absolute-path wallpaper, url, links, failures), delete
-  (running and span wallpapers closed, layout entries dropped, wpdata removed, folders outside the
-  library, hidden or missing refused), D-Bus and the view model (zip routing, drop targets,
-  delete, export, Open File Location, `WallpaperDeleted`).
+  cancellation, encrypted entries, two `LivelyInfo.json`), exporter (round trips, absolute-path
+  wallpapers, url, links, failures), delete (running and span wallpapers closed, layout entries
+  dropped, wpdata removed, symbolic links, folders outside the library or in a sibling folder,
+  hidden or missing refused, failures after the rename, a set queued behind a delete), the sweep,
+  D-Bus (with the order of the signals) and the view model (zip routing, drop targets, delete,
+  export, Open File Location, `WallpaperDeleted`).
 - Left for later: no progress or cancel for long imports and exports (busctl needs `--timeout`);
-  hidden work folders left by a crash are not cleaned up at start; the properties copies are kept
+  an import running when the daemon stops is not cancelled (its work folder is swept at the next
+  start); the properties copies are kept
   by folder name, so deleting a wallpaper also removes the copies of a same-named folder in the
   other library folder; the launcher's MIME types do not include `application/zip`.
 
