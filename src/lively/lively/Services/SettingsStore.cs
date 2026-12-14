@@ -74,11 +74,15 @@ namespace lively.Services
         public event EventHandler? AvailableChanged;
 
         /// <summary>Reads the settings from the core; then <see cref="IsAvailable"/> is true. Errors are thrown.</summary>
-        public async Task LoadAsync()
+        public Task LoadAsync()
         {
-            var settings = await RunAsync(() => RequireCore().GetSettingsAsync());
-            Apply(settings);
-            SetAvailable(true);
+            return RunAsync(async () =>
+            {
+                // Applied before the gate opens: a read that a signal during this one starts must come after it.
+                Apply(await RequireCore().GetSettingsAsync());
+                SetAvailable(true);
+                return true;
+            });
         }
 
         /// <summary>

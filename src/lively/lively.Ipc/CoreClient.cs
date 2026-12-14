@@ -97,8 +97,16 @@ namespace lively.Ipc
             // A unique name cannot be watched (and never gets a new owner).
             if (!busName.StartsWith(':'))
             {
-                ownerWatcher = await connection.WatchNameOwnerAsync(busName).ConfigureAwait(false);
-                ownerLoop = WatchOwnerAsync(ownerWatcher, stopping.Token);
+                try
+                {
+                    ownerWatcher = await connection.WatchNameOwnerAsync(busName).ConfigureAwait(false);
+                    ownerLoop = WatchOwnerAsync(ownerWatcher, stopping.Token);
+                }
+                catch (InvalidOperationException e)
+                {
+                    // A connection that is not to a bus: there are no owners to follow.
+                    Logger.Warn($"Cannot watch the owner of {busName}: {e.Message}");
+                }
             }
             connected = true;
         }
