@@ -40,6 +40,64 @@ public class SettingsServiceTests
     }
 
     [Fact]
+    public void NewSettings_HaveAnimatedPreviewsAndTrayIconOn()
+    {
+        using var tmp = new TempDirectory();
+
+        var service = new JsonSettingsService(tmp.Combine("Settings.json"));
+
+        Assert.True(service.Settings.AnimatedPreviews);
+        Assert.True(service.Settings.ShowTrayIcon);
+        var saved = JObject.Parse(File.ReadAllText(tmp.Combine("Settings.json")));
+        Assert.True(saved.Value<bool>(nameof(SettingsModel.AnimatedPreviews)));
+        Assert.True(saved.Value<bool>(nameof(SettingsModel.ShowTrayIcon)));
+    }
+
+    [Fact]
+    public void FileWithoutTheNewSettings_LoadsThemOn()
+    {
+        using var tmp = new TempDirectory();
+        // A Settings.json written before AnimatedPreviews and ShowTrayIcon existed.
+        var path = tmp.WriteFile(
+            """{"AppVersion":"1.0.0.0","Language":"en-US","Startup":true,"IsFirstRun":false,"WallpaperVolume":30}""",
+            "Settings.json");
+
+        var service = new JsonSettingsService(path);
+
+        Assert.True(service.Settings.AnimatedPreviews);
+        Assert.True(service.Settings.ShowTrayIcon);
+        Assert.True(service.Settings.Startup);
+        Assert.Equal(30, service.Settings.WallpaperVolume);
+    }
+
+    [Fact]
+    public void FileWithTheNewSettingsOff_KeepsThemOff()
+    {
+        using var tmp = new TempDirectory();
+        var path = tmp.WriteFile("""{"AnimatedPreviews":false,"ShowTrayIcon":false}""", "Settings.json");
+
+        var service = new JsonSettingsService(path);
+
+        Assert.False(service.Settings.AnimatedPreviews);
+        Assert.False(service.Settings.ShowTrayIcon);
+    }
+
+    [Fact]
+    public void ApplyJson_WithoutTheNewSettings_TurnsThemOn()
+    {
+        using var tmp = new TempDirectory();
+        var service = new JsonSettingsService(tmp.Combine("Settings.json"));
+        service.Replace(new SettingsModel { AnimatedPreviews = false, ShowTrayIcon = false });
+
+        // SetSettings replaces the whole object: a missing setting gets its default.
+        service.ApplyJson("""{"WallpaperVolume":10}""");
+
+        Assert.True(service.Settings.AnimatedPreviews);
+        Assert.True(service.Settings.ShowTrayIcon);
+        Assert.Equal(10, service.Settings.WallpaperVolume);
+    }
+
+    [Fact]
     public void CorruptFile_IsBackedUpAndReset()
     {
         using var tmp = new TempDirectory();
