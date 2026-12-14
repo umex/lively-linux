@@ -132,7 +132,7 @@ Rules:
 
 | Error name | When |
 | --- | --- |
-| `io.github.lively_linux.Error.WallpaperNotFound` | The folder is relative, missing, or has no readable `LivelyInfo.json`. For `DeleteWallpaper` also a folder that is not directly in a library folder, or is hidden (its name starts with `.`). |
+| `io.github.lively_linux.Error.WallpaperNotFound` | The folder is relative, missing, or has no readable `LivelyInfo.json`; for `SetWallpaper` also when the folder was deleted while the call waited for an earlier wallpaper change (nothing is closed then). For `DeleteWallpaper` also a folder that is not directly in a library folder, or is hidden (its name starts with `.`). |
 | `io.github.lively_linux.Error.DisplayNotFound` | No display with that id is connected (or `""` or `span` and no display at all). |
 | `io.github.lively_linux.Error.PlayerFailed` | The wallpaper file is missing, the player could not start, reported `Success:false`, exited early, or did not load within 15 s. |
 | `io.github.lively_linux.Error.InvalidSettings` | `SetSettings` got malformed JSON or not a JSON object. |
@@ -140,7 +140,7 @@ Rules:
 | `io.github.lively_linux.Error.NoProperties` | No wallpaper runs on the display, or it has no (valid) `LivelyProperties.json`. |
 | `io.github.lively_linux.Error.InvalidProperty` | `SetWallpaperProperty` got an unknown or read-only property (label, unknown type), a value that is empty or not one JSON literal, or one the property does not accept. |
 | `io.github.lively_linux.Error.NotSupported` | `SetWallpaper` on `span` with a wallpaper that is not `web`, `webaudio` or `url` (`Only web wallpapers (web, webaudio, url) can span all displays; "<title>" is a <type> wallpaper.`). Nothing is closed. |
-| `io.github.lively_linux.Error.Failed` | `ExportWallpaper` got a path that is relative, in a missing folder, a folder, or inside the wallpaper folder, or writing failed; `DeleteWallpaper` could not move the folder (nothing was changed). Anything else, for example a call that arrives while the daemon shuts down. |
+| `io.github.lively_linux.Error.Failed` | `ExportWallpaper` got a path that is relative, in a missing folder, a folder, or inside the wallpaper folder, the wallpaper is a web page named by an absolute path, or writing failed; `DeleteWallpaper` could not move the folder (nothing was changed). Anything else, for example a call that arrives while the daemon shuts down. |
 
 ### Settings JSON
 
@@ -181,7 +181,8 @@ them `LivelyInfo.json`: the layout upstream Lively's Export writes and its Impor
 
 - Refuses a zip with more than 20 000 entries, more than 8 GiB of data once extracted (counted from
   the headers first and again while extracting), or encrypted entries.
-- Needs `LivelyInfo.json` at the top level (any letter case; it is renamed to `LivelyInfo.json`). A
+- Needs exactly one `LivelyInfo.json` at the top level (any letter case; it is renamed to
+  `LivelyInfo.json`); two that differ only in case are refused. A
   zip whose `LivelyInfo.json` is one folder down (GitHub's "Download ZIP" puts everything in
   `<repository>-<branch>/`) is refused with a message that names that folder; zip the folder's
   contents instead (`cd WebGL-Fluid-Simulation-lively && zip -r ../fluid.zip .`).
@@ -205,14 +206,24 @@ paths relative to the folder, to a hidden `.<name>.<id>.part` file next to `path
 `path` when complete. A wallpaper whose `LivelyInfo.json` names its file by an absolute path (upstream's
 old auto-generated tiles) gets that file and a `LivelyProperties.json` beside it in the zip, and a
 `LivelyInfo.json` that names them relatively (`IsAbsolutePath` false, thumbnail and preview by file
-name); the folder's own `LivelyInfo.json` is not changed.
+name); the folder's own `LivelyInfo.json` is not changed. Only `video` and `gif` wallpapers can be
+exported that way: a `web` or `webaudio` wallpaper named by an absolute path is refused (`Failed`),
+as its page needs files beside it that the export cannot know; import the page's folder with
+`ImportWeb` first and export that.
 
 `DeleteWallpaper` first renames the folder to a hidden `.delete-<id>` in the same library folder, so
 that it can no longer be set or restored, then closes its players (`WallpaperChanged(display, "")`
 for each), removes its layout entries and the `library/saveData/wpdata/<folder name>` copies of its
-properties, deletes the renamed folder and sends `WallpaperDeleted(folder)`. Failures after the
-rename are logged and leave a hidden folder behind; the wallpaper is gone from the library either
-way. The copies of the properties are kept by folder name, so a wallpaper with the same folder name
+properties, deletes the renamed folder (a symbolic link loses the link only, its target is kept)
+and sends `WallpaperDeleted(folder)`. Failures after the rename are logged and `WallpaperDeleted` is
+still sent, as the wallpaper is gone from the library; a renamed folder that could not be removed is
+removed at the next start. A `SetWallpaper` that was waiting for its turn while the folder was
+deleted fails with `WallpaperNotFound`.
+
+At start, once it owns its bus name, the daemon removes the `.import-*` and `.delete-*` folders that a
+crash or a failed removal left directly in `library/wallpapers` and `library/saveData/wptmp`
+(only those written before the start, so that its own new work is never touched; symbolic links
+are removed, not followed). Each removal is logged in `daemon.log`. The copies of the properties are kept by folder name, so a wallpaper with the same folder name
 in the other library folder loses its copies too.
 
 The UI's Library page uses these methods: **Import…** and drag and drop send `.zip` files to
