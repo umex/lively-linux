@@ -266,7 +266,7 @@ upstream has are not part of 4b:
 
 - `livelySystemInformation` is not planned for 4b.
 - `videostream` (YouTube and other streams through mpv + yt-dlp) moved to Phase 5 on
-  2026-12-09: no streams for now, only video files.
+  2026-12-09, and on to [Later](#later) on 2026-12-14: no streams for now, only video files.
 
 #### 4b.1 LivelyProperties panel and JavaScript bridge (done)
 
@@ -438,10 +438,83 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#span-mode)):
 
 ### Phase 5 — Library and app features
 
-- Import and export Lively `.zip` packages, delete, preview, drag and drop.
-- Settings page, tray icon, localization.
-- `videostream` wallpapers (YouTube and other streams through mpv + yt-dlp), moved here from
-  Phase 4b on 2026-12-09.
+Decided on 2026-12-14. Delivered as one pull request per part, each off `main`, in the order below.
+`videostream` wallpapers and localization are not part of Phase 5; they moved to [Later](#later) on
+2026-12-14.
+
+#### 5.1 Library actions (done)
+
+Notes on what was built (details in [docs/ipc.md](docs/ipc.md#wallpaper-packages)):
+
+- D-Bus: `ImportPackage(path) → folder`, `ExportWallpaper(folder, path)`, `DeleteWallpaper(folder)`
+  and the signal `WallpaperDeleted(folder)`. No new error names: import failures are
+  `ImportFailed`, a folder that is not a library wallpaper is `WallpaperNotFound`, a failed export
+  or move is `Failed`.
+- Import (`PackageImporter`): a `.zip` with `LivelyInfo.json` at its top level (any letter case),
+  as upstream exports them. At most 20 000 entries and 8 GiB once extracted (checked from the
+  headers, and the bytes counted again while extracting, so a header that lies is caught too);
+  encrypted entries and entries that would land outside the folder are refused. The package is
+  extracted into a hidden `library/wallpapers/.import-<id>`, checked, and renamed to a folder named
+  after its title; on any failure the work folder is removed. Accepted types are the ones the
+  players show (`video`, `gif`, `web`, `webaudio`, `url`); the others are refused with a message
+  that names the type. File wallpapers need a relative `FileName` of a file in the package (no
+  `IsAbsolutePath`); `url` wallpapers an http(s) address without credentials. A missing thumbnail
+  or preview is dropped from `LivelyInfo.json` (web wallpapers then get one when they first run),
+  an empty title becomes the zip's name. A zip whose `LivelyInfo.json` is one folder down (GitHub's
+  "Download ZIP") is refused with a message that names the folder. Library scans now skip hidden
+  folders.
+- Export (`PackageExporter`): the folder's files at the zip's top level (symbolic links skipped),
+  written to a hidden temporary file next to the target and renamed over it. An absolute-path
+  wallpaper gets its file (and a `LivelyProperties.json` beside it) and a relative
+  `LivelyInfo.json` in the zip; the library folder is not changed.
+- Delete (`WallpaperDeleter`): only folders with a `LivelyInfo.json` directly in
+  `library/wallpapers` or `library/saveData/wptmp`. The folder is first renamed to a hidden
+  `.delete-<id>`, so it cannot be set or restored meanwhile; then the wallpaper service closes it
+  on every display (span included, normal `WallpaperChanged(display, "")`) and drops it from the
+  layout (also entries of unplugged displays), its `saveData/wpdata/<folder>` copies are removed,
+  the folder is deleted and `WallpaperDeleted` is sent.
+- UI: `.zip` files go to `ImportPackage` (Import… dialog, `lively pack.zip`, `Open`); drag and drop
+  onto the library with an overlay (files and folders as Import…, dropped http(s) text or URIs as
+  Add URL); the tile's context menu has About (a flyout with title, author, description, licence,
+  contact, type and folder), Set, Customise, Open File Location
+  (`org.freedesktop.FileManager1.ShowItems`, `xdg-open` on the folder as fallback), Export Lively
+  .zip… (save dialog, default name = folder name) and Delete Wallpaper… (confirmation flyout; the
+  tile goes on `WallpaperDeleted`), all disabled without a selection. "Preview Wallpaper" is gone
+  (the preview comes to the tile in 5.2). The sidebar tabs are "Library" and "About".
+- Tests: importer (valid packages of each type, missing or nested `LivelyInfo.json`, traversal and
+  absolute entries, every refused type, size and entry caps, name clash, clean-up on failure and
+  cancellation), exporter (round trips, absolute-path wallpaper, url, links, failures), delete
+  (running and span wallpapers closed, layout entries dropped, wpdata removed, folders outside the
+  library, hidden or missing refused), D-Bus and the view model (zip routing, drop targets,
+  delete, export, Open File Location, `WallpaperDeleted`).
+- Left for later: no progress or cancel for long imports and exports (busctl needs `--timeout`);
+  hidden work folders left by a crash are not cleaned up at start; the properties copies are kept
+  by folder name, so deleting a wallpaper also removes the copies of a same-named folder in the
+  other library folder; the launcher's MIME types do not include `application/zip`.
+
+#### 5.2 Animated tile preview (planned)
+
+- While the pointer is over a tile whose wallpaper has a GIF preview, the tile plays it in place of
+  the thumbnail and frees the frames on leave; frames decoded with SkiaSharp's `SKCodec`, which
+  ships with Avalonia.
+- `VideoImporter` also makes `preview.gif` with ffmpeg (a few seconds, tile width, palette pass); a
+  failure only logs. Exported packages carry it.
+
+#### 5.3 Settings page (planned)
+
+- A Settings tab between Library and About: start at login, wallpaper volume (the same value as the
+  toolbar slider), animated previews (new, default on; used by 5.2) and show tray icon (new,
+  default on; used by 5.4). Language stays hidden until localization exists.
+- A new Core1 signal `SettingsChanged(settings)`, so the toolbar slider, the settings page and the
+  tray stay in step.
+
+#### 5.4 Tray icon in the daemon (planned)
+
+- A `StatusNotifierItem` with a `com.canonical.dbusmenu` menu served on the daemon's connection,
+  registered with `org.kde.StatusNotifierWatcher` and again when the watcher restarts; shown only
+  while the tray setting is on.
+- Left click and **Open Lively** activate the UI, or start it when it is not running. Menu: Open
+  Lively, Pause/Resume, Close all wallpapers, Quit.
 
 ### Phase 6 — Performance rules
 
@@ -464,3 +537,10 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#span-mode)):
 
 - Flatpak or AppImage plus RPM/AUR; the Plasma plugin ships separately from any sandbox.
 - Release CI, user documentation, and a note on upstream issue #220.
+
+### Later
+
+Not scheduled; moved out of Phase 5 on 2026-12-14.
+
+- `videostream` wallpapers (YouTube and other streams through mpv + yt-dlp).
+- Localization of the UI, and the language setting with it.
