@@ -17,6 +17,16 @@ namespace lively.Models
         public bool IsFirstRun { get; set; }
         /// <summary>Volume of every running wallpaper, 0-100. 0 (muted) by default.</summary>
         public int WallpaperVolume { get; set; } = 0;
+        /// <summary>
+        /// True when a library tile plays its animated preview while the pointer is over it. On by default; a settings
+        /// file written before this setting existed also gets true.
+        /// </summary>
+        public bool AnimatedPreviews { get; set; } = true;
+        /// <summary>
+        /// True when lively-daemon shows its icon in the system tray. On by default; a settings file written before this
+        /// setting existed also gets true.
+        /// </summary>
+        public bool ShowTrayIcon { get; set; } = true;
 
         public SettingsModel()
         {
