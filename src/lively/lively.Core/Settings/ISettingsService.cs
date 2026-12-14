@@ -20,6 +20,10 @@ namespace lively.Core.Settings
         /// <exception cref="ArgumentException">The JSON is malformed or not a settings object.</exception>
         void ApplyJson(string json);
 
+        /// <summary>
+        /// Raised after every <see cref="Replace"/>, also when nothing changed, with the new settings. Replacements and
+        /// their events happen one at a time, so handlers see them in the order of the replacements.
+        /// </summary>
         event EventHandler<SettingsModel>? SettingsChanged;
     }
 }

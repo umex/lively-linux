@@ -44,6 +44,8 @@ namespace lively.Ipc
 
         public event EventHandler<string>? WallpaperPropertiesChanged;
 
+        public event EventHandler<SettingsModel>? SettingsChanged;
+
         public async Task ConnectAsync(CancellationToken ct = default)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -78,6 +80,10 @@ namespace lively.Ipc
             watchers.Add(await proxy.WatchWallpaperPropertiesChangedAsync(
                 display => Post(() => WallpaperPropertiesChanged?.Invoke(this, display)),
                 emitOnCapturedContext: false).ConfigureAwait(false));
+            ct.ThrowIfCancellationRequested();
+            watchers.Add(await proxy.WatchSettingsChangedAsync(
+                json => Post(() => OnSettingsChanged(json)),
+                emitOnCapturedContext: false).ConfigureAwait(false));
             connected = true;
         }
 
@@ -110,10 +116,12 @@ namespace lively.Ipc
 
         public async Task<SettingsModel> GetSettingsAsync()
         {
-            var json = await proxy.GetSettingsAsync().ConfigureAwait(false);
-            return JsonConvert.DeserializeObject<SettingsModel>(json)
-                ?? throw new InvalidDataException("The core returned empty settings.");
+            return ParseSettings(await proxy.GetSettingsAsync().ConfigureAwait(false));
         }
+
+        private static SettingsModel ParseSettings(string json) =>
+            JsonConvert.DeserializeObject<SettingsModel>(json)
+                ?? throw new InvalidDataException("The core returned empty settings.");
 
         public Task SetSettingsAsync(SettingsModel settings)
         {
@@ -198,6 +206,21 @@ namespace lively.Ipc
             watchers.Clear();
             events.Writer.TryComplete();
             await eventLoop.ConfigureAwait(false);
+        }
+
+        private void OnSettingsChanged(string json)
+        {
+            SettingsModel settings;
+            try
+            {
+                settings = ParseSettings(json);
+            }
+            catch (Exception e) when (e is JsonException or InvalidDataException)
+            {
+                Logger.Error("Ignoring a SettingsChanged signal that cannot be read: " + e.Message);
+                return;
+            }
+            SettingsChanged?.Invoke(this, settings);
         }
 
         private void Post(Action action)

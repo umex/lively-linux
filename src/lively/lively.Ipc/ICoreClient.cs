@@ -111,5 +111,11 @@ namespace lively.Ipc
 
         /// <summary>The properties of the wallpaper on a display were set or reset; the argument is the display id.</summary>
         event EventHandler<string>? WallpaperPropertiesChanged;
+
+        /// <summary>
+        /// The settings were replaced (SetSettings by any client, also when nothing changed); the argument is the new
+        /// settings. A signal whose JSON cannot be read is logged and dropped.
+        /// </summary>
+        event EventHandler<SettingsModel>? SettingsChanged;
     }
 }

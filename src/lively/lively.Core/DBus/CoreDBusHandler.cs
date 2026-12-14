@@ -60,6 +60,7 @@ namespace lively.Core.DBus
             propertiesService.Changed += OnPropertiesChanged;
             displayManager.DisplaysChanged += OnDisplaysChanged;
             library.Deleter.Deleted += OnWallpaperDeleted;
+            settingsService.SettingsChanged += OnSettingsChanged;
         }
 
         public void Detach()
@@ -76,6 +77,7 @@ namespace lively.Core.DBus
             propertiesService.Changed -= OnPropertiesChanged;
             displayManager.DisplaysChanged -= OnDisplaysChanged;
             library.Deleter.Deleted -= OnWallpaperDeleted;
+            settingsService.SettingsChanged -= OnSettingsChanged;
         }
 
         #region methods
@@ -146,6 +148,7 @@ namespace lively.Core.DBus
 
         public ValueTask SetSettingsAsync(string settings)
         {
+            Logger.Info("D-Bus SetSettings.");
             try
             {
                 settingsService.ApplyJson(settings);
@@ -376,6 +379,11 @@ namespace lively.Core.DBus
         private void OnWallpaperDeleted(object? sender, string folder)
         {
             Connection.EmitWallpaperDeleted(Path, folder);
+        }
+
+        private void OnSettingsChanged(object? sender, SettingsModel settings)
+        {
+            Connection.EmitSettingsChanged(Path, JsonSettingsService.Serialize(settings));
         }
 
         #endregion

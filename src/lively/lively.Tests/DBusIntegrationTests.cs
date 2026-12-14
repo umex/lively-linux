@@ -315,6 +315,42 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
     }
 
     [DBusFact]
+    public async Task SetSettings_SignalsTheNewSettingsEveryTimeInOrder()
+    {
+        await StartAsync();
+        var signalled = new ConcurrentQueue<SettingsModel>();
+        client.SettingsChanged += (_, s) => signalled.Enqueue(s);
+
+        await client.SetSettingsAsync(new SettingsModel { WallpaperVolume = 40, AnimatedPreviews = false });
+        await client.SetSettingsAsync(new SettingsModel { WallpaperVolume = 40, AnimatedPreviews = false }); // unchanged: signalled too
+        var raw = new Core1(connections[^1], busName, lively.Common.Constants.DBus.CoreObjectPath);
+        await raw.SetSettingsAsync("""{"WallpaperVolume":70}"""); // the others get their defaults
+        Assert.Equal(CoreErrors.InvalidSettings, await ErrorNameOf(() => raw.SetSettingsAsync("not json"))); // no signal
+
+        await Wait.UntilAsync(() => signalled.Count == 3, "three SettingsChanged signals");
+        Assert.Equal([40, 40, 70], signalled.Select(x => x.WallpaperVolume));
+        Assert.Equal([false, false, true], signalled.Select(x => x.AnimatedPreviews));
+        Assert.All(signalled, x => Assert.True(x.ShowTrayIcon));
+        await Task.Delay(200);
+        Assert.Equal(3, signalled.Count);
+    }
+
+    [DBusFact]
+    public async Task SettingsChanged_CarriesTheJsonOfGetSettings()
+    {
+        await StartAsync();
+        var raw = new Core1(connections[^1], busName, lively.Common.Constants.DBus.CoreObjectPath);
+        var json = new ConcurrentQueue<string>();
+        using var watcher = await raw.WatchSettingsChangedAsync(s => json.Enqueue(s), emitOnCapturedContext: false);
+
+        await raw.SetSettingsAsync("""{"Startup":true,"ShowTrayIcon":false}""");
+
+        await Wait.UntilAsync(() => json.Count == 1, "SettingsChanged signal");
+        Assert.Equal(await raw.GetSettingsAsync(), Assert.Single(json));
+        Assert.Contains("\"ShowTrayIcon\":false", json.Single());
+    }
+
+    [DBusFact]
     public async Task ImportVideo_MissingFile_IsImportFailed()
     {
         await StartAsync();
