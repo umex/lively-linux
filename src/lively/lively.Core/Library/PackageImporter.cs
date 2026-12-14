@@ -133,7 +133,7 @@ namespace lively.Core.Library
 
         /// <summary>
         /// Checks the archive's entry count, declared size and encryption, and finds its top-level LivelyInfo.json
-        /// (any letter case, as Windows does not tell them apart).
+        /// (any letter case, as Windows does not tell them apart; two of them are refused).
         /// </summary>
         /// <returns>The name of the LivelyInfo.json entry.</returns>
         private string Inspect(string path, string name)
@@ -143,7 +143,7 @@ namespace lively.Core.Library
             {
                 throw new PackageImportException($"\"{name}\" has {zip.Count} entries, more than the {MaxEntries} a wallpaper package may have.");
             }
-            string? info = null;
+            var infos = new List<string>();
             string? nestedInfo = null;
             long size = 0;
             foreach (ZipEntry entry in zip)
@@ -166,7 +166,7 @@ namespace lively.Core.Library
                 {
                     if (parts.Length == 1)
                     {
-                        info ??= entry.Name;
+                        infos.Add(entry.Name);
                     }
                     else if (parts.Length == 2)
                     {
@@ -174,9 +174,15 @@ namespace lively.Core.Library
                     }
                 }
             }
-            if (info != null)
+            if (infos.Count > 1)
             {
-                return info;
+                // Which one upstream would read depends on the file system; refuse rather than guess.
+                throw new PackageImportException(
+                    $"\"{name}\" has more than one {LibraryScanner.LivelyInfoFileName} at its top level ({string.Join(", ", infos)}).");
+            }
+            if (infos.Count == 1)
+            {
+                return infos[0];
             }
             throw new PackageImportException(nestedInfo != null
                 ? $"\"{name}\" has its {LibraryScanner.LivelyInfoFileName} in the folder \"{nestedInfo}\", not at the top level; zip the contents of that folder instead."

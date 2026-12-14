@@ -188,6 +188,39 @@ public sealed class PackageImporterTests : IDisposable
     }
 
     [Fact]
+    public async Task TwoLivelyInfosDifferingInCase_AreRefused()
+    {
+        var message = await ImportFailsAsync(Package(
+            ("LivelyInfo.json", Info("Rain", WallpaperType.video, "rain.mp4")),
+            ("livelyinfo.json", Info("Other", WallpaperType.app, "game.exe")),
+            ("rain.mp4", "v")));
+
+        Assert.Equal("\"package.zip\" has more than one LivelyInfo.json at its top level (LivelyInfo.json, livelyinfo.json).", message);
+    }
+
+    [Fact]
+    public async Task EncryptedEntry_IsRefused()
+    {
+        var zip = tmp.Combine("in", "locked.zip");
+        Directory.CreateDirectory(tmp.Combine("in"));
+        using (var fs = File.Create(zip))
+        using (var zs = new ZipOutputStream(fs) { Password = "secret" })
+        {
+            foreach (var (entry, content) in new[] { ("LivelyInfo.json", Info("Locked", WallpaperType.web, "index.html")), ("index.html", "") })
+            {
+                zs.PutNextEntry(new ZipEntry(entry));
+                var bytes = Encoding.UTF8.GetBytes(content);
+                zs.Write(bytes, 0, bytes.Length);
+                zs.CloseEntry();
+            }
+        }
+
+        var message = await ImportFailsAsync(zip);
+
+        Assert.Equal("\"locked.zip\" is password protected.", message);
+    }
+
+    [Fact]
     public async Task UnreadableLivelyInfo_IsRefused()
     {
         var message = await ImportFailsAsync(Package(("LivelyInfo.json", "{ not json"), ("index.html", "")));
