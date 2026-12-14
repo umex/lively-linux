@@ -479,22 +479,26 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
     public async Task DeleteWallpaper_ClosesItEverywhere_AndSignals()
     {
         await StartAsync();
-        var deleted = new ConcurrentQueue<string>();
-        client.WallpaperDeleted += (_, e) => deleted.Enqueue(e.FolderPath);
+        // One queue for both signals, in the order the client raised them (signal order).
+        var signals = new ConcurrentQueue<string>();
+        client.WallpaperChanged += (_, e) => signals.Enqueue($"changed {e.DisplayId} {e.FolderPath ?? "-"}");
+        client.WallpaperDeleted += (_, e) => signals.Enqueue($"deleted {e.FolderPath}");
         var folder = await client.ImportPackageAsync(WebPackage());
         await client.SetWallpaperAsync(folder, "DP-1");
         await client.SetWallpaperAsync(folder, "HDMI-A-1");
-        await Wait.UntilAsync(() => changed.Count == 2, "WallpaperChanged signals of the sets");
+        await Wait.UntilAsync(() => signals.Count == 2, "WallpaperChanged signals of the sets");
 
         await client.DeleteWallpaperAsync(folder);
 
         Assert.Empty(await client.GetWallpapersAsync());
         Assert.Empty(store.Stored);
         Assert.False(Directory.Exists(folder));
-        await Wait.UntilAsync(() => deleted.Count == 1, "WallpaperDeleted signal");
-        Assert.Equal([folder], deleted);
-        // Signals keep their order: the displays are closed before the folder is reported deleted.
-        Assert.Equal([("DP-1", (string?)null), ("HDMI-A-1", null)], changed.Skip(2).OrderBy(x => x.Display));
+        await Wait.UntilAsync(() => signals.Any(x => x.StartsWith("deleted ", StringComparison.Ordinal)), "WallpaperDeleted signal");
+        var afterSets = signals.Skip(2).ToList();
+        Assert.Equal(3, afterSets.Count);
+        // The displays are closed before the folder is reported deleted.
+        Assert.Equal(["changed DP-1 -", "changed HDMI-A-1 -"], afterSets.Take(2).Order(StringComparer.Ordinal));
+        Assert.Equal($"deleted {folder}", afterSets[2]);
     }
 
     [DBusFact]
