@@ -510,21 +510,27 @@ Notes on what was built:
   (the copy Avalonia ships; no new package), composes each frame over the one it depends on
   (disposal methods keep, restore background and restore previous), scales it to cover the tile in
   device pixels (never up) and keeps only the scaled frames, at most 64 MiB per preview (scaled
-  down further when more), 1000 frames, from pictures of at most 4096×4096 pixels. Frame
-  durations as stored, but 10 ms or less is 100 ms, as in Chromium and Firefox; the loop count is
-  honoured (no loop extension plays once and stays on the last frame). Leaving mid-decode cancels
-  it. A file that cannot be played is logged once (until it changes) and the thumbnail stays.
-  `LibraryViewModel.AnimatedPreviews` turns hover previews off for every tile; 5.3 ties it to the
-  setting.
+  down further when more), 1000 frames, from pictures of at most 2048×2048 pixels (each frame is
+  composed at full size first, in up to two 16 MiB buffers). It decodes once the tile has its
+  size, and again when the size changes. Frame durations as stored, but 10 ms or less is 100 ms,
+  as in Chromium and Firefox; the loop count is honoured (no loop extension plays once and stays
+  on the last frame). Leaving mid-decode cancels it. A file that cannot be played is logged once
+  (until it changes) and the thumbnail stays; other failures (memory, I/O) are logged and the next
+  hover tries again. `LibraryViewModel.AnimatedPreviews` turns hover previews off for every tile;
+  5.3 ties it to the setting.
 - `VideoImporter` makes `preview.gif` after the thumbnail: 4 s from the thumbnail's position,
-  15 fps, 272 pixels wide (the tile), one ffmpeg run with `palettegen` (`stats_mode=diff`) and
-  `paletteuse` (Bayer dithering, `diff_mode=rectangle`), looping for ever. A failure is logged, any
-  partial file removed and `Preview` stays `null`; the import still succeeds. Exported packages
+  15 fps, cut around the centre to the tile's 272:153 (what the tile shows of it anyway) and
+  scaled down to at most 272×153, never up (a 3840×64 video gives 114×64), one ffmpeg run with
+  `palettegen` (`stats_mode=diff`) and `paletteuse` (Bayer dithering, `diff_mode=rectangle`),
+  looping for ever. A failure, or a file over 4 MiB, is logged, the file removed and `Preview`
+  stays `null`; the import still succeeds. Exported packages
   carry it, as it is in the folder. `ImportVideo` on the bus is unchanged.
-- Tests: importer (arguments, failure, missing output, exception, cancellation), `LibraryModel`
+- Tests: importer (arguments, output sizes with the real ffmpeg, failure, missing output, size cap,
+  exception, cancellation), `LibraryModel`
   preview paths (relative, old absolute-path wallpapers, missing), export round trip with a
   preview, the decoder against GIFs written by the tests (durations, loop counts, partial frames,
-  each disposal method, transparency, scaling, truncated, broken, other formats, huge, cancel) and
+  each disposal method, transparency, scaling, truncated, broken, other formats, size limit, frame
+  limit, cancel) and
   against a preview made by the real ffmpeg, frame timing, and the view model switch.
 - Left for later: video wallpapers imported before 5.2 have no preview (re-import them); web
   wallpapers get none (only packages that bring one); the decoded frames are not cached, so each
