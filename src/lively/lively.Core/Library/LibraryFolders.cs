@@ -92,6 +92,55 @@ namespace lively.Core.Library
             }
         }
 
+        /// <summary>Name prefixes of the hidden work folders of package imports and deletes.</summary>
+        internal static IReadOnlyList<string> WorkFolderPrefixes { get; } = [PackageImporter.WorkFolderPrefix, WallpaperDeleter.WorkFolderPrefix];
+
+        /// <summary>
+        /// Removes work folders (<see cref="WorkFolderPrefixes"/>) that a crash or a failed removal left directly in
+        /// <paramref name="parents"/>, when last written before <paramref name="cutoffUtc"/>, so that the work of
+        /// imports and deletes running now is not touched. A work folder that is a symbolic link loses the link only;
+        /// links inside work folders are removed, not followed. Each removal and failure is logged.
+        /// </summary>
+        /// <returns>The number of folders removed.</returns>
+        public static int SweepWorkFolders(IEnumerable<string> parents, DateTime cutoffUtc)
+        {
+            var removed = 0;
+            foreach (var parent in parents)
+            {
+                IEnumerable<DirectoryInfo> leftovers;
+                try
+                {
+                    leftovers = new DirectoryInfo(parent).EnumerateDirectories()
+                        .Where(d => WorkFolderPrefixes.Any(p => d.Name.StartsWith(p, StringComparison.Ordinal)))
+                        .ToList();
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // A missing library folder has nothing to sweep.
+                    continue;
+                }
+                foreach (var leftover in leftovers)
+                {
+                    try
+                    {
+                        if (leftover.LinkTarget == null && leftover.LastWriteTimeUtc >= cutoffUtc)
+                        {
+                            continue;
+                        }
+                        // Removes a link itself, and the links inside a folder without following them.
+                        Directory.Delete(leftover.FullName, recursive: true);
+                        removed++;
+                        Logger.Info($"Removed the leftover work folder {leftover.FullName}.");
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        Logger.Error($"Could not remove the leftover work folder {leftover.FullName}: {e.Message}");
+                    }
+                }
+            }
+            return removed;
+        }
+
         /// <summary>Removes an incomplete wallpaper folder; null is ignored, failures are logged.</summary>
         public static void Delete(string? folder)
         {

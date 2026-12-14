@@ -179,6 +179,68 @@ public sealed class WallpaperDeleterTests : IDisposable
         Assert.True(Directory.Exists(notAWallpaper));
     }
 
+    [Fact]
+    public async Task Delete_SymlinkedWallpaper_RemovesTheLinkOnly()
+    {
+        var target = WallpaperFixture.Create(tmp, "elsewhere/real", "Real");
+        var link = Path.Combine(library, "linked");
+        Directory.CreateSymbolicLink(link, target);
+        await service.SetWallpaperAsync(Model(link), displays.FindById("DP-1")!);
+
+        await deleter.DeleteAsync(link);
+
+        Assert.False(Directory.Exists(link));
+        Assert.Null(new FileInfo(link).LinkTarget);
+        Assert.Equal(["rain", "waves"], LibraryEntries());
+        Assert.Equal(["LivelyInfo.json", "thumb.jpg", "wallpaper.mp4"],
+            Directory.GetFiles(target).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Empty(service.Wallpapers);
+        Assert.Equal([link], deleted);
+    }
+
+    [Fact]
+    public async Task Delete_InAFolderThatOnlySharesTheLibraryPrefix_IsRefused()
+    {
+        var sibling = WallpaperFixture.Create(tmp, "library/wallpapers2/rain", "Rain");
+
+        await DeleteFailsAsync(sibling, WallpaperDeleteError.NotFound);
+
+        Assert.True(File.Exists(Path.Combine(sibling, "LivelyInfo.json")));
+    }
+
+    [Fact]
+    public async Task Delete_RemovalFailsAfterTheRename_StillReportsItDeleted_AndTheNextStartSweepsIt()
+    {
+        await service.SetWallpaperAsync(Model(rain), displays.FindById("DP-1")!);
+        tmp.WriteFile("{}", "library", "saveData", "wpdata", "rain", "DP-1", "LivelyProperties.json");
+        deleter.RemoveFolder = _ => throw new IOException("device busy");
+
+        await deleter.DeleteAsync(rain);
+
+        Assert.Equal([rain], deleted);
+        Assert.Empty(service.Wallpapers);
+        Assert.Empty(store.Stored);
+        Assert.False(Directory.Exists(Path.Combine(wpdata, "rain")));
+        var leftover = Assert.Single(Directory.GetDirectories(library), d => Path.GetFileName(d).StartsWith(WallpaperDeleter.WorkFolderPrefix, StringComparison.Ordinal));
+        Assert.Equal(["Waves"], LibraryScanner.ScanFolders([library]).Select(x => x.Title));
+
+        // The next daemon start.
+        Assert.Equal(1, LibraryFolders.SweepWorkFolders([library], DateTime.UtcNow.AddMinutes(1)));
+        Assert.False(Directory.Exists(leftover));
+        Assert.Equal(["waves"], LibraryEntries());
+    }
+
+    [Fact]
+    public async Task Delete_AfterTheServiceShutDown_StillDeletesTheFolder()
+    {
+        await service.ShutdownAsync();
+
+        await deleter.DeleteAsync(rain);
+
+        Assert.Equal(["waves"], LibraryEntries());
+        Assert.Equal([rain], deleted);
+    }
+
     [Theory]
     [InlineData("relative/rain")]
     [InlineData("")]

@@ -77,6 +77,8 @@ namespace lively.Daemon
                 return;
             }
 
+            // Work folders written after this belong to this daemon's own imports and deletes.
+            var sweepCutoff = DateTime.UtcNow.AddSeconds(-2);
             server = new CoreDBusServer(wallpaperService, displayManager, settingsService, importer, webImporter, library, propertiesService, Quit);
             if (!await server.StartAsync(connection, Constants.DBus.DaemonBusName).ConfigureAwait(false))
             {
@@ -84,6 +86,19 @@ namespace lively.Daemon
                 Fail(DaemonExitCode.AlreadyRunning, $"lively-daemon is already running ({Constants.DBus.DaemonBusName} is owned).");
                 return;
             }
+
+            // Only now: owning the bus name means no other daemon is working in the library.
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    library.SweepWorkFolders(sweepCutoff);
+                }
+                catch (Exception e)
+                {
+                    Logger.Error("Sweeping the library's work folders failed: " + e);
+                }
+            });
 
             try
             {
