@@ -40,6 +40,8 @@ namespace lively.Views.Controls
         private AnimatedImage<Bitmap>? animation;
         private AnimationTimeline? timeline;
         private IDisposable? nextFrame;
+        // Set while the control should play but has no size yet to decode at.
+        private bool waitingForSize;
 
         static AnimatedPreview()
         {
@@ -72,6 +74,13 @@ namespace lively.Views.Controls
             base.OnPropertyChanged(change);
             if (change.Property == SourceProperty || change.Property == IsActiveProperty)
             {
+                Restart();
+            }
+            else if (change.Property == BoundsProperty
+                && change.GetOldValue<Rect>().Size != change.GetNewValue<Rect>().Size
+                && (waitingForSize || loading != null || animation != null))
+            {
+                // Decoded at the size the control has; a new size decodes again.
                 Restart();
             }
         }
@@ -112,14 +121,22 @@ namespace lively.Views.Controls
             {
                 return;
             }
+            var target = TargetPixelSize();
+            if (target.Width <= 0 || target.Height <= 0)
+            {
+                // Not laid out yet: without a size the frames would be decoded at the picture's size.
+                waitingForSize = true;
+                return;
+            }
             var cts = new CancellationTokenSource();
             loading = cts;
-            _ = LoadAsync(path, TargetPixelSize(), cts);
+            _ = LoadAsync(path, target, cts);
         }
 
         /// <summary>Stops playing, cancels a decode in progress and frees the frames.</summary>
         private void Stop()
         {
+            waitingForSize = false;
             loading?.Cancel();
             loading = null;
             nextFrame?.Dispose();
