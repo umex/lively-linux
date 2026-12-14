@@ -85,12 +85,14 @@ namespace lively.Core.Library
         /// <summary>Width in pixels of library thumbnails (tiles are 272 wide; room for scaling).</summary>
         public const int ThumbnailWidth = 480;
         public const string PreviewFileName = "preview.gif";
-        /// <summary>Width in pixels of the animated preview: the tile's width.</summary>
-        public const int PreviewWidth = 272;
+        /// <summary>Largest size in pixels of the animated preview: the library tile's.</summary>
+        public const int PreviewWidth = 272, PreviewHeight = 153;
         /// <summary>Length in seconds of the animated preview, from where the thumbnail is taken.</summary>
         public const int PreviewSeconds = 4;
         /// <summary>Frames per second of the animated preview.</summary>
         public const int PreviewFrameRate = 15;
+        /// <summary>A larger preview is discarded: it would take long to load for a small tile.</summary>
+        public const long DefaultMaxPreviewBytes = 4L * 1024 * 1024;
         private const int MaxErrorOutputLength = 500;
 
         private readonly string wallpapersDirectory;
@@ -109,6 +111,9 @@ namespace lively.Core.Library
         }
 
         public string WallpapersDirectory => wallpapersDirectory;
+
+        /// <summary>Largest preview kept, in bytes. Settable for tests.</summary>
+        internal long MaxPreviewBytes { get; set; } = DefaultMaxPreviewBytes;
 
         /// <summary>Copies the video at <paramref name="path"/> into a new wallpaper folder.</summary>
         /// <returns>The created wallpaper folder (it contains LivelyInfo.json).</returns>
@@ -211,20 +216,31 @@ namespace lively.Core.Library
 
         /// <summary>
         /// Makes the animated preview of the library tile: <see cref="PreviewSeconds"/> seconds from
-        /// <paramref name="seek"/>, <see cref="PreviewWidth"/> pixels wide, with a palette made for the clip.
+        /// <paramref name="seek"/>, the part of the video the tile shows, with a palette made for the clip.
         /// </summary>
-        /// <returns>The preview's file name, or null when ffmpeg failed: a missing preview only logs.</returns>
+        /// <returns>
+        /// The preview's file name, or null when ffmpeg failed or the file is larger than <see cref="MaxPreviewBytes"/>:
+        /// a missing preview only logs.
+        /// </returns>
         /// <exception cref="OperationCanceledException">Cancelled.</exception>
         private async Task<string?> MakePreviewAsync(string ffmpeg, string video, string preview, double seek, CancellationToken ct)
         {
             try
             {
                 var result = await runner.RunAsync(ffmpeg, PreviewArguments(video, preview, seek), ct).ConfigureAwait(false);
-                if (result.ExitCode == 0 && File.Exists(preview) && new FileInfo(preview).Length > 0)
+                var length = File.Exists(preview) ? new FileInfo(preview).Length : 0;
+                if (result.ExitCode != 0 || length == 0)
+                {
+                    Logger.Warn($"The preview of {video} could not be made (ffmpeg exit code {result.ExitCode}): {Shorten(result.StandardError)}");
+                }
+                else if (length > MaxPreviewBytes)
+                {
+                    Logger.Warn($"The preview of {video} is not kept: {length} bytes, more than {MaxPreviewBytes}.");
+                }
+                else
                 {
                     return PreviewFileName;
                 }
-                Logger.Warn($"The preview of {video} could not be made (ffmpeg exit code {result.ExitCode}): {Shorten(result.StandardError)}");
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
@@ -242,14 +258,18 @@ namespace lively.Core.Library
         }
 
         /// <summary>
-        /// ffmpeg arguments for the animated preview. One pass: the scaled clip is split, one copy makes a palette
-        /// (weighted to what moves) and the other is drawn with it, with ordered dithering that keeps the file small.
+        /// ffmpeg arguments for the animated preview. The clip is cut to the tile's aspect ratio around its centre
+        /// (what the tile shows of a picture that fills it) and scaled down to the tile's size, never up. One pass:
+        /// the clip is split, one copy makes a palette (weighted to what moves) and the other is drawn with it, with
+        /// ordered dithering that keeps the file small.
         /// </summary>
         internal static IReadOnlyList<string> PreviewArguments(string video, string preview, double seek) =>
         [
             "-nostdin", "-v", "error", "-y", "-ss", FormatSeconds(seek), "-t", PreviewSeconds.ToString(CultureInfo.InvariantCulture), "-i", video,
             "-an", "-vf",
-            $"fps={PreviewFrameRate},scale={PreviewWidth}:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle",
+            $"fps={PreviewFrameRate},crop=w='min(iw,ih*{PreviewWidth}/{PreviewHeight})':h='min(ih,iw*{PreviewHeight}/{PreviewWidth})',"
+                + $"scale=w='min({PreviewWidth},iw)':h=-1:flags=lanczos,"
+                + "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle",
             "-loop", "0", preview,
         ];
 
