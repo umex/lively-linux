@@ -52,4 +52,25 @@ public sealed class FileUrisTests
     {
         Assert.Equal(expected, FileUris.IsWebAddress(target));
     }
+
+    [Fact]
+    public void DropTargets_TakesFilesThenTextLinesWithoutDuplicates()
+    {
+        using var tmp = new TempDirectory();
+        var folder = tmp.CreateDirectory("site");
+        var video = tmp.WriteFile("v", "a b.mp4");
+
+        var targets = FileUris.DropTargets([video, folder + "/"],
+            "# a comment\r\n" + new Uri(video).AbsoluteUri + "\r\nhttps://example.com/aquarium\r\nfile:///pages/c.html\n"
+            + folder + "\njust some words\n/does/not/exist.mp4\nftp://example.com/x\n\n");
+
+        Assert.Equal([video, folder, "https://example.com/aquarium", "/pages/c.html"], targets);
+    }
+
+    [Fact]
+    public void DropTargets_NothingUsable_IsEmpty()
+    {
+        Assert.Empty(FileUris.DropTargets([], null));
+        Assert.Empty(FileUris.DropTargets([""], "hello\nworld"));
+    }
 }

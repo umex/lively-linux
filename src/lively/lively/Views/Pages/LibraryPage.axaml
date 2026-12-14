@@ -12,6 +12,37 @@
 
   <UserControl.Resources>
     <ext:BitmapAssetValueConverter x:Key="variableImage"/>
+    <!-- Shown at the tile by About; its content's DataContext is set when it opens. -->
+    <Flyout x:Key="AboutFlyout" Placement="BottomEdgeAlignedLeft">
+      <StackPanel x:DataType="vm:WallpaperDetails" MaxWidth="460" Spacing="8">
+        <SelectableTextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <SelectableTextBlock Text="{Binding Description}" TextWrapping="Wrap" Foreground="#BFFFFFFF"/>
+        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="4">
+          <TextBlock Grid.Row="0" Grid.Column="0" Text="Author" Foreground="#BFFFFFFF"/>
+          <SelectableTextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Author}" TextWrapping="Wrap"/>
+          <TextBlock Grid.Row="1" Grid.Column="0" Text="Licence" Foreground="#BFFFFFFF"/>
+          <SelectableTextBlock Grid.Row="1" Grid.Column="1" Text="{Binding License}" TextWrapping="Wrap"/>
+          <TextBlock Grid.Row="2" Grid.Column="0" Text="Contact" Foreground="#BFFFFFFF"/>
+          <SelectableTextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Contact}" TextWrapping="Wrap"/>
+          <TextBlock Grid.Row="3" Grid.Column="0" Text="Type" Foreground="#BFFFFFFF"/>
+          <SelectableTextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Type}" TextWrapping="Wrap"/>
+          <TextBlock Grid.Row="4" Grid.Column="0" Text="Folder" Foreground="#BFFFFFFF"/>
+          <SelectableTextBlock Grid.Row="4" Grid.Column="1" Text="{Binding Folder}" TextWrapping="Wrap"/>
+        </Grid>
+      </StackPanel>
+    </Flyout>
+    <!-- Shown at the tile by Delete; its content's DataContext is the wallpaper. -->
+    <Flyout x:Key="DeleteFlyout" Placement="BottomEdgeAlignedLeft">
+      <StackPanel x:DataType="models:LibraryModel" MaxWidth="400" Spacing="10">
+        <TextBlock Text="{Binding Title, StringFormat='Delete “{0}”?'}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBlock TextWrapping="Wrap"
+                   Text="It is closed wherever it runs and its folder is deleted from the library. This cannot be undone."/>
+        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+          <Button Content="Cancel" Click="OnCancelDeleteClick"/>
+          <Button Content="Delete" Classes="accent" Click="OnConfirmDeleteClick"/>
+        </StackPanel>
+      </StackPanel>
+    </Flyout>
   </UserControl.Resources>
 
   <DockPanel>
@@ -46,7 +77,7 @@
         <TextBlock MinWidth="24" VerticalAlignment="Center" Text="{Binding WallpaperVolume}"/>
       </StackPanel>
       <Button Grid.Column="7" Margin="8,0,0,0" Content="Import…"
-              ToolTip.Tip="Import videos or web pages (.html, .htm)"
+              ToolTip.Tip="Import videos, web pages (.html, .htm) or Lively .zip packages. You can also drop them on the library."
               Click="OnImportFilesClick" IsEnabled="{Binding IsCoreAvailable}"/>
       <Button Grid.Column="8" Margin="8,0,0,0" Content="Import folder…"
               ToolTip.Tip="Import a web page folder (with index.html)"
@@ -68,46 +99,57 @@
                  ToolTip.Tip="{Binding StatusMessage}" Foreground="#BFFFFFFF"/>
     </Grid>
 
-    <SplitView PanePlacement="Right" DisplayMode="Inline" OpenPaneLength="380"
-               IsPaneOpen="{Binding Properties.IsOpen, Mode=OneWay}">
-      <SplitView.Pane>
-        <views:WallpaperPropertiesView DataContext="{Binding Properties}"/>
-      </SplitView.Pane>
-      <ListBox ItemsSource="{Binding LibraryItems}" SelectedItem="{Binding SelectedItem}" Background="Transparent">
-        <ListBox.Styles>
-          <Style Selector="ListBoxItem">
-            <Setter Property="Padding" Value="2.5"/>
-          </Style>
-        </ListBox.Styles>
-        <ListBox.ContextMenu>
-          <ContextMenu>
-            <MenuItem Header="About"/>
-            <MenuItem Header="Set Wallpaper" Command="{Binding SetWallpaperCommand}" CommandParameter="{Binding SelectedItem}"/>
-            <MenuItem Header="Preview Wallpaper"/>
-            <MenuItem Header="Customise Wallpaper" Command="{Binding CustomiseSelectedCommand}" CommandParameter="{Binding SelectedItem}"/>
-            <MenuItem Header="Open File Location"/>
-            <MenuItem Header="Export Lively .Zip"/>
-            <MenuItem Header="Delete Wallpaper"/>
-          </ContextMenu>
-        </ListBox.ContextMenu>
-        <ItemsControl.ItemsPanel>
-          <ItemsPanelTemplate>
-            <WrapPanel/>
-          </ItemsPanelTemplate>
-        </ItemsControl.ItemsPanel>
-        <ListBox.ItemTemplate>
-          <DataTemplate x:DataType="models:LibraryModel">
-            <Grid Width="272" Height="153">
-              <Image Source="{Binding ImagePath, Converter={StaticResource variableImage}}"
-                Stretch="UniformToFill"/>
-              <StackPanel VerticalAlignment="Bottom" Height="60" Background="#80000000">
-                <TextBlock Margin="5,0,0,0" Text="{Binding Title}" VerticalAlignment="Bottom"/>
-                <TextBlock Margin="5,0,0,0" TextWrapping="Wrap" FontSize="12.5" Text="{Binding Desc}" Foreground="#BFFFFFFF"/>
-              </StackPanel>
-            </Grid>
-          </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
-    </SplitView>
+    <Grid x:Name="DropArea" DragDrop.AllowDrop="True" Background="Transparent">
+      <SplitView PanePlacement="Right" DisplayMode="Inline" OpenPaneLength="380"
+                 IsPaneOpen="{Binding Properties.IsOpen, Mode=OneWay}">
+        <SplitView.Pane>
+          <views:WallpaperPropertiesView DataContext="{Binding Properties}"/>
+        </SplitView.Pane>
+        <ListBox x:Name="LibraryList" ItemsSource="{Binding LibraryItems}" SelectedItem="{Binding SelectedItem}" Background="Transparent">
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem">
+              <Setter Property="Padding" Value="2.5"/>
+            </Style>
+          </ListBox.Styles>
+          <ListBox.ContextMenu>
+            <ContextMenu>
+              <MenuItem Header="About" Click="OnAboutClick" IsEnabled="{Binding HasSelection}"/>
+              <MenuItem Header="Set Wallpaper" Command="{Binding SetWallpaperCommand}" CommandParameter="{Binding SelectedItem}"
+                        IsEnabled="{Binding HasSelection}"/>
+              <MenuItem Header="Customise Wallpaper" Command="{Binding CustomiseSelectedCommand}" CommandParameter="{Binding SelectedItem}"/>
+              <MenuItem Header="Open File Location" Command="{Binding OpenFileLocationCommand}" CommandParameter="{Binding SelectedItem}"
+                        IsEnabled="{Binding HasSelection}"/>
+              <Separator/>
+              <MenuItem Header="Export Lively .zip…" Click="OnExportClick" IsEnabled="{Binding HasSelection}"/>
+              <MenuItem Header="Delete Wallpaper…" Click="OnDeleteClick" IsEnabled="{Binding HasSelection}"/>
+            </ContextMenu>
+          </ListBox.ContextMenu>
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <WrapPanel/>
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="models:LibraryModel">
+              <Grid Width="272" Height="153">
+                <Image Source="{Binding ImagePath, Converter={StaticResource variableImage}}"
+                  Stretch="UniformToFill"/>
+                <StackPanel VerticalAlignment="Bottom" Height="60" Background="#80000000">
+                  <TextBlock Margin="5,0,0,0" Text="{Binding Title}" VerticalAlignment="Bottom"/>
+                  <TextBlock Margin="5,0,0,0" TextWrapping="Wrap" FontSize="12.5" Text="{Binding Desc}" Foreground="#BFFFFFFF"/>
+                </StackPanel>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </SplitView>
+      <!-- Shown while something is dragged over the library; hit-test invisible so the drop reaches DropArea. -->
+      <Border x:Name="DropOverlay" IsVisible="False" IsHitTestVisible="False" Margin="4"
+              Background="#B0000000" BorderBrush="#FFFFFFFF" BorderThickness="2" CornerRadius="6">
+        <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" FontSize="18"
+                   Text="Drop videos, web pages, page folders, Lively .zip packages or a web address to import them"
+                   TextWrapping="Wrap" Margin="24"/>
+      </Border>
+    </Grid>
   </DockPanel>
 </UserControl>

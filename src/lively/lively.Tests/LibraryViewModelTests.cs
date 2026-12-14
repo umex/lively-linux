@@ -51,7 +51,7 @@ public sealed class LibraryViewModelTests : IDisposable
         vm.SelectedItem = vm.LibraryItems[0];
 
         Assert.Same(vm.LibraryItems[0], vm.SelectedItem);
-        Assert.Equal([nameof(LibraryViewModel.SelectedItem)], changed);
+        Assert.Equal([nameof(LibraryViewModel.SelectedItem), nameof(LibraryViewModel.HasSelection)], changed);
     }
 
     [Fact]
@@ -878,4 +878,235 @@ public sealed class LibraryViewModelTests : IDisposable
         Assert.False(vm.CustomiseSelectedCommand.CanExecute(vm.LibraryItems[0]));
         Assert.False(vm.CustomiseRunningCommand.CanExecute(null));
     }
+
+    #region library actions
+
+    /// <summary>Records the paths it is asked to show.</summary>
+    private sealed class FakeFileManager : lively.Services.IFileManager
+    {
+        public List<string> Shown { get; } = [];
+
+        public Exception? Error { get; set; }
+
+        public Task ShowItemAsync(string path)
+        {
+            Shown.Add(path);
+            return Error != null ? Task.FromException(Error) : Task.CompletedTask;
+        }
+    }
+
+    [Theory]
+    [InlineData("/downloads/fluid.zip")]
+    [InlineData("/downloads/OLD.ZIP")]
+    public async Task ImportFiles_Zip_CallsImportPackage(string path)
+    {
+        using var library = new TempDirectory();
+        var vm = await CreateConnectedAsync();
+        core.ImportResultFolder = WallpaperFixture.Create(library, "fluid", "Fluid", Common.WallpaperType.web);
+
+        await vm.ImportFilesAsync([path]);
+
+        Assert.Equal([("ImportPackage", path, "")], core.Calls);
+        Assert.Equal("Fluid", vm.SelectedItem?.Title);
+        Assert.Equal("Imported 1 wallpaper(s).", vm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task ImportFiles_FolderNamedZip_IsAPageFolder()
+    {
+        using var library = new TempDirectory();
+        var vm = await CreateConnectedAsync();
+        var folder = tmp.CreateDirectory("pages", "site.zip");
+        core.ImportResultFolder = WallpaperFixture.Create(library, "site", "Site", Common.WallpaperType.web);
+
+        await vm.ImportFilesAsync([folder]);
+
+        Assert.Equal([("ImportWeb", folder, "")], core.Calls);
+    }
+
+    [Fact]
+    public async Task ImportDropped_RoutesFilesPackagesFoldersAndAddresses()
+    {
+        using var library = new TempDirectory();
+        var vm = await CreateConnectedAsync();
+        var site = tmp.CreateDirectory("pages", "site");
+        core.ImportResultFolder = WallpaperFixture.Create(library, "dropped", "Dropped");
+        var targets = Helpers.FileUris.DropTargets(["/videos/a.mp4", "/downloads/b.zip", site], "https://example.com/\nfile:///pages/c.html");
+
+        await vm.ImportDroppedAsync(targets);
+
+        Assert.Equal([("ImportVideo", "/videos/a.mp4", ""), ("ImportPackage", "/downloads/b.zip", ""), ("ImportWeb", site, ""),
+            ("AddUrl", "https://example.com/", ""), ("ImportWeb", "/pages/c.html", "")], core.Calls);
+        Assert.Equal("Imported 5 wallpaper(s).", vm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task ImportDropped_Nothing_SaysWhatCanBeDropped()
+    {
+        var vm = await CreateConnectedAsync();
+
+        await vm.ImportDroppedAsync([]);
+
+        Assert.Empty(core.Calls);
+        Assert.StartsWith("Nothing to import: drop", vm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task HasSelection_FollowsSelectedItem()
+    {
+        var vm = await CreateConnectedAsync();
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        Assert.False(vm.HasSelection);
+
+        vm.SelectedItem = vm.LibraryItems[0];
+
+        Assert.True(vm.HasSelection);
+        Assert.Contains(nameof(LibraryViewModel.HasSelection), changed);
+        vm.SelectedItem = null;
+        Assert.False(vm.HasSelection);
+    }
+
+    [Fact]
+    public async Task DeleteWallpaper_AsksTheCore_AndTheTileGoesOnWallpaperDeleted()
+    {
+        WallpaperFixture.Create(tmp, "waves", "Waves");
+        var vm = await CreateConnectedAsync();
+        var rain = vm.LibraryItems[0];
+        vm.SelectedItem = rain;
+
+        await vm.DeleteWallpaperCommand.ExecuteAsync(null);
+
+        Assert.Equal([("DeleteWallpaper", rain.LivelyInfoFolderPath, "")], core.Calls);
+        Assert.Equal("Deleted \"Rain\".", vm.StatusMessage);
+        // The tile stays until the core reports the folder deleted.
+        Assert.Equal(["Rain", "Waves"], vm.LibraryItems.Select(x => x.Title));
+
+        core.RaiseWallpaperDeleted(rain.LivelyInfoFolderPath + "/");
+
+        Assert.Equal(["Waves"], vm.LibraryItems.Select(x => x.Title));
+        Assert.Null(vm.SelectedItem);
+        Assert.False(vm.HasSelection);
+    }
+
+    [Fact]
+    public async Task WallpaperDeleted_OfAnUnselectedOrUnknownTile_KeepsTheSelection()
+    {
+        WallpaperFixture.Create(tmp, "waves", "Waves");
+        var vm = await CreateConnectedAsync();
+        vm.SelectedItem = vm.LibraryItems[0];
+
+        core.RaiseWallpaperDeleted(tmp.Combine("unknown"));
+        core.RaiseWallpaperDeleted(vm.LibraryItems[1].LivelyInfoFolderPath);
+
+        Assert.Equal(["Rain"], vm.LibraryItems.Select(x => x.Title));
+        Assert.Same(vm.LibraryItems[0], vm.SelectedItem);
+    }
+
+    [Fact]
+    public async Task DeleteWallpaper_ErrorGoesToStatusMessage()
+    {
+        var vm = await CreateConnectedAsync();
+        core.CallError = new DBusErrorReplyException(CoreErrors.WallpaperNotFound, "\"/x\" is not a wallpaper folder of the library.");
+
+        await vm.DeleteWallpaperCommand.ExecuteAsync(vm.LibraryItems[0]);
+
+        Assert.Equal("Could not delete \"Rain\": \"/x\" is not a wallpaper folder of the library.", vm.StatusMessage);
+        Assert.Single(vm.LibraryItems);
+    }
+
+    [Fact]
+    public async Task DeleteWallpaper_WithoutItem_DoesNotCallTheCore()
+    {
+        var vm = await CreateConnectedAsync();
+
+        await vm.DeleteWallpaperCommand.ExecuteAsync(null);
+
+        Assert.Empty(core.Calls);
+        Assert.Equal("Select a wallpaper first.", vm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task ExportWallpaper_SendsFolderAndPath()
+    {
+        var vm = await CreateConnectedAsync();
+        var item = vm.LibraryItems[0];
+
+        await vm.ExportWallpaperAsync(item, "/home/someone/rain.zip");
+
+        Assert.Equal([("ExportWallpaper", item.LivelyInfoFolderPath, "/home/someone/rain.zip")], core.Calls);
+        Assert.Equal("Exported \"Rain\" to /home/someone/rain.zip.", vm.StatusMessage);
+        Assert.Equal("rain.zip", LibraryViewModel.ExportFileName(item));
+    }
+
+    [Fact]
+    public async Task ExportWallpaper_ErrorGoesToStatusMessage()
+    {
+        var vm = await CreateConnectedAsync();
+        core.CallError = new DBusErrorReplyException(CoreErrors.Failed, "The folder \"/nope\" does not exist.");
+
+        await vm.ExportWallpaperAsync(vm.LibraryItems[0], "/nope/rain.zip");
+
+        Assert.Equal("Could not export \"Rain\": The folder \"/nope\" does not exist.", vm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task OpenFileLocation_ShowsTheFolder_OrTheFileOfAnAbsolutePathWallpaper()
+    {
+        var video = tmp.WriteFile("v", "videos", "clip.mp4");
+        var absolute = tmp.CreateDirectory("clip");
+        Common.Helpers.Storage.JsonStorage<LivelyInfoModel>.StoreData(Path.Combine(absolute, "LivelyInfo.json"), new LivelyInfoModel
+        {
+            Title = "Clip",
+            Type = Common.WallpaperType.video,
+            FileName = video,
+            IsAbsolutePath = true,
+        });
+        var rain = WallpaperFixture.Create(tmp, "rain", "Rain");
+        var files = new FakeFileManager();
+        var vm = new LibraryViewModel(core, [tmp.Path], a => a(), fileManager: files);
+        await vm.InitializeAsync();
+        vm.SelectedItem = vm.LibraryItems.Single(x => x.Title == "Clip");
+
+        await vm.OpenFileLocationCommand.ExecuteAsync(null);
+        await vm.OpenFileLocationCommand.ExecuteAsync(vm.LibraryItems.Single(x => x.Title == "Rain"));
+
+        Assert.Equal([video, rain], files.Shown);
+    }
+
+    [Fact]
+    public async Task OpenFileLocation_Failure_GoesToStatusMessage()
+    {
+        var files = new FakeFileManager { Error = new InvalidOperationException("xdg-open could not be started.") };
+        WallpaperFixture.Create(tmp, "rain", "Rain");
+        var vm = new LibraryViewModel(core, [tmp.Path], a => a(), fileManager: files);
+
+        await vm.OpenFileLocationCommand.ExecuteAsync(vm.LibraryItems[0]);
+
+        Assert.Equal("Could not open the file manager: xdg-open could not be started.", vm.StatusMessage);
+    }
+
+    [Fact]
+    public void WallpaperDetails_ShowTheLivelyInfoFields()
+    {
+        var folder = tmp.CreateDirectory("fluid");
+        File.WriteAllText(Path.Combine(folder, "index.html"), "");
+        Common.Helpers.Storage.JsonStorage<LivelyInfoModel>.StoreData(Path.Combine(folder, "LivelyInfo.json"), new LivelyInfoModel
+        {
+            Title = "Fluid",
+            Desc = "WebGL fluid simulation",
+            Author = "Pavel Dobryakov",
+            License = "MIT",
+            Contact = " ",
+            Type = Common.WallpaperType.web,
+            FileName = "index.html",
+        });
+
+        var details = WallpaperDetails.From(Core.Library.LibraryScanner.ScanFolder(folder)!);
+
+        Assert.Equal(("Fluid", "Pavel Dobryakov", "WebGL fluid simulation", "MIT", "—", "Webpage (web)", folder),
+            (details.Title, details.Author, details.Description, details.License, details.Contact, details.Type, details.Folder));
+    }
+
+    #endregion
 }

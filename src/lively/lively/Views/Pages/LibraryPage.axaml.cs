@@ -5,6 +5,9 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using lively.Helpers;
+using lively.Models;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace lively.Views.Pages
@@ -14,10 +17,12 @@ namespace lively.Views.Pages
         private static readonly string[] VideoPatterns = ["*.mp4", "*.webm", "*.mkv", "*.mov", "*.m4v", "*.avi"];
         private static readonly string[] WebPatterns = ["*.html", "*.htm"];
 
+        private static readonly string[] PackagePatterns = ["*.zip"];
+
         private static readonly FilePickerFileType WallpaperFiles = new("Wallpapers")
         {
-            Patterns = [.. VideoPatterns, .. WebPatterns],
-            MimeTypes = ["video/*", "text/html"],
+            Patterns = [.. VideoPatterns, .. WebPatterns, .. PackagePatterns],
+            MimeTypes = ["video/*", "text/html", "application/zip"],
         };
 
         private static readonly FilePickerFileType VideoFiles = new("Videos")
@@ -32,11 +37,21 @@ namespace lively.Views.Pages
             MimeTypes = ["text/html"],
         };
 
+        private static readonly FilePickerFileType PackageFiles = new("Lively wallpaper packages")
+        {
+            Patterns = PackagePatterns,
+            MimeTypes = ["application/zip"],
+        };
+
         private LibraryViewModel? subscribed;
 
         public LibraryPage()
         {
             InitializeComponent();
+            DragDrop.AddDragEnterHandler(DropArea, OnDragOver);
+            DragDrop.AddDragOverHandler(DropArea, OnDragOver);
+            DragDrop.AddDragLeaveHandler(DropArea, OnDragLeave);
+            DragDrop.AddDropHandler(DropArea, OnDrop);
             if (!Design.IsDesignMode)
             {
                 DataContext = App.Services.GetRequiredService<LibraryViewModel>();
@@ -106,7 +121,7 @@ namespace lively.Views.Pages
             {
                 Title = "Import wallpapers",
                 AllowMultiple = true,
-                FileTypeFilter = [WallpaperFiles, VideoFiles, WebPageFiles, FilePickerFileTypes.All],
+                FileTypeFilter = [WallpaperFiles, VideoFiles, WebPageFiles, PackageFiles, FilePickerFileTypes.All],
             });
             var paths = files.Select(f => f.TryGetLocalPath()).OfType<string>().ToList();
             // ImportFilesAsync reports its own errors in the status line.
@@ -127,5 +142,117 @@ namespace lively.Views.Pages
             var paths = folders.Select(f => f.TryGetLocalPath()).OfType<string>().ToList();
             await vm.ImportFilesAsync(paths);
         }
+    
+        #region drag and drop
+
+        private static bool CanImport(DragEventArgs e) =>
+            e.DataTransfer.Contains(DataFormat.File) || e.DataTransfer.Contains(DataFormat.Text);
+
+        private void OnDragOver(object? sender, DragEventArgs e)
+        {
+            var accept = DataContext is LibraryViewModel { IsCoreAvailable: true } && CanImport(e);
+            e.DragEffects = accept ? DragDropEffects.Copy : DragDropEffects.None;
+            DropOverlay.IsVisible = accept;
+            e.Handled = true;
+        }
+
+        private void OnDragLeave(object? sender, DragEventArgs e)
+        {
+            DropOverlay.IsVisible = false;
+        }
+
+        private async void OnDrop(object? sender, DragEventArgs e)
+        {
+            DropOverlay.IsVisible = false;
+            e.Handled = true;
+            if (DataContext is not LibraryViewModel vm)
+            {
+                return;
+            }
+            // Read before the first await: the data is only valid during the event.
+            var paths = (e.DataTransfer.TryGetFiles() ?? []).Select(f => f.TryGetLocalPath()).OfType<string>().ToList();
+            var text = e.DataTransfer.Contains(DataFormat.Text) ? e.DataTransfer.TryGetText() : null;
+            // ImportDroppedAsync reports its own errors in the status line.
+            await vm.ImportDroppedAsync(FileUris.DropTargets(paths, text));
+        }
+
+        #endregion //drag and drop
+
+        #region context menu
+
+        /// <summary>The tile of <paramref name="item"/>, the list when it is not realised.</summary>
+        private Control TileOf(LibraryModel item) => LibraryList.ContainerFromItem(item) as Control ?? LibraryList;
+
+        /// <summary>Opens a flyout of the resources at the item's tile, with <paramref name="content"/> as its content's DataContext.</summary>
+        private void ShowFlyout(string key, LibraryModel item, object content)
+        {
+            if (Resources[key] is not Flyout flyout)
+            {
+                return;
+            }
+            if (flyout.Content is Control control)
+            {
+                control.DataContext = content;
+            }
+            // After the context menu has closed, so that its closing does not dismiss the flyout.
+            Dispatcher.UIThread.Post(() => flyout.ShowAt(TileOf(item)));
+        }
+
+        private void OnAboutClick(object? sender, RoutedEventArgs e)
+        {
+            if (DataContext is LibraryViewModel { SelectedItem: { } item })
+            {
+                ShowFlyout("AboutFlyout", item, WallpaperDetails.From(item));
+            }
+        }
+
+        private void OnDeleteClick(object? sender, RoutedEventArgs e)
+        {
+            if (DataContext is LibraryViewModel { SelectedItem: { } item })
+            {
+                ShowFlyout("DeleteFlyout", item, item);
+            }
+        }
+
+        private void OnCancelDeleteClick(object? sender, RoutedEventArgs e)
+        {
+            (Resources["DeleteFlyout"] as Flyout)?.Hide();
+        }
+
+        private async void OnConfirmDeleteClick(object? sender, RoutedEventArgs e)
+        {
+            (Resources["DeleteFlyout"] as Flyout)?.Hide();
+            if (DataContext is LibraryViewModel vm && (sender as Control)?.DataContext is LibraryModel item)
+            {
+                // DeleteWallpaperAsync reports its own errors in the status line; the tile goes on WallpaperDeleted.
+                await vm.DeleteWallpaperCommand.ExecuteAsync(item);
+            }
+        }
+
+        private async void OnExportClick(object? sender, RoutedEventArgs e)
+        {
+            if (DataContext is not LibraryViewModel { SelectedItem: { } item } vm
+                || TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage)
+            {
+                return;
+            }
+            var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Export Lively .zip",
+                SuggestedFileName = LibraryViewModel.ExportFileName(item),
+                DefaultExtension = "zip",
+                FileTypeChoices = [PackageFiles],
+                ShowOverwritePrompt = true,
+            });
+            var path = file?.TryGetLocalPath();
+            if (path == null)
+            {
+                return;
+            }
+            // ExportWallpaperAsync reports its own errors in the status line.
+            await vm.ExportWallpaperAsync(item, path);
+        }
+
+        #endregion //context menu
     }
 }
