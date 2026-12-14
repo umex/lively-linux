@@ -72,6 +72,17 @@ public class ZipTests
         Assert.False(File.Exists(tmp.Combine("escaped.txt")));
     }
 
+    [Fact]
+    public void Extract_MoreThanTheByteLimit_IsRejected()
+    {
+        using var tmp = new TempDirectory();
+        var zip = CreateRawZip(tmp, ("LivelyInfo.json", "{}"), ("a.txt", new string('a', 600)), ("b.txt", new string('b', 600)));
+
+        Assert.Throws<InvalidDataException>(() => ZipExtract.ZipExtractFile(zip, tmp.Combine("small"), livelyFileCheck: true, maxTotalBytes: 1000));
+        ZipExtract.ZipExtractFile(zip, tmp.Combine("large"), livelyFileCheck: true, maxTotalBytes: 1202);
+        Assert.Equal(600, new FileInfo(tmp.Combine("large", "b.txt")).Length);
+    }
+
     /// <summary>
     /// Writes a zip with entry names used verbatim, bypassing the name cleaning ZipCreate does.
     /// </summary>
