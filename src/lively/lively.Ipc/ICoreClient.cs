@@ -117,5 +117,12 @@ namespace lively.Ipc
         /// settings. A signal whose JSON cannot be read is logged and dropped.
         /// </summary>
         event EventHandler<SettingsModel>? SettingsChanged;
+
+        /// <summary>
+        /// After <see cref="ConnectAsync"/>: the core's bus name got an owner (true: lively-daemon started or restarted)
+        /// or lost it (false: lively-daemon exited). Not raised for the state at connect time. Raised in order with the
+        /// signals, so the signals of a new owner may come before its true.
+        /// </summary>
+        event EventHandler<bool>? AvailableChanged;
     }
 }
