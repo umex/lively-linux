@@ -123,6 +123,28 @@ public sealed class PackageExporterTests : IDisposable
         Assert.Equal("clip data", File.ReadAllText(imported.FilePath));
     }
 
+    [Theory]
+    [InlineData(WallpaperType.web)]
+    [InlineData(WallpaperType.webaudio)]
+    public async Task Export_AbsolutePathWebWallpaper_IsRefused(WallpaperType type)
+    {
+        var page = tmp.WriteFile("<html></html>", "pages", "index.html");
+        var folder = tmp.CreateDirectory("library", "page");
+        JsonStorage<LivelyInfoModel>.StoreData(Path.Combine(folder, "LivelyInfo.json"), new LivelyInfoModel
+        {
+            Title = "Page",
+            Type = type,
+            FileName = page,
+            IsAbsolutePath = true,
+        });
+        Directory.CreateDirectory(tmp.Combine("out"));
+
+        var e = await Assert.ThrowsAsync<PackageExportException>(() => exporter.ExportAsync(Model(folder), tmp.Combine("out", "page.zip")));
+
+        Assert.StartsWith($"\"Page\" is a web page outside the library ({page})", e.Message);
+        Assert.Empty(Directory.GetFileSystemEntries(tmp.Combine("out")));
+    }
+
     [Fact]
     public async Task Export_AbsolutePathWallpaperWithoutItsFile_Fails()
     {

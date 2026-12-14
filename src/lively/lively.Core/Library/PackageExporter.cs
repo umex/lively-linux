@@ -24,11 +24,12 @@ namespace lively.Core.Library
         /// The zip is written next to <paramref name="path"/> under a hidden temporary name and renamed when complete.
         /// A wallpaper whose LivelyInfo.json names its file by an absolute path gets that file (and a
         /// LivelyProperties.json beside it) in the zip and a LivelyInfo.json that names it relatively; the wallpaper
-        /// folder itself is never changed. Symbolic links in the folder are skipped.
+        /// folder itself is never changed. Such a web or webaudio wallpaper is refused, as its page needs more files than
+        /// that. Symbolic links in the folder are skipped.
         /// </summary>
         /// <exception cref="PackageExportException">
         /// The path is not an absolute file path in an existing folder outside the wallpaper, the wallpaper's file is
-        /// missing, or writing failed.
+        /// missing, it is a web page named by an absolute path, or writing failed.
         /// </exception>
         /// <exception cref="OperationCanceledException">Cancelled; nothing is left behind.</exception>
         public Task ExportAsync(LibraryModel model, string path, CancellationToken ct = default)
@@ -68,6 +69,12 @@ namespace lively.Core.Library
             {
                 var files = new List<ZipCreate.FileData>();
                 var info = model.LivelyInfo;
+                if (info.IsAbsolutePath && info.Type is (WallpaperType.web or WallpaperType.webaudio))
+                {
+                    // The page's other files (scripts, pictures) are wherever it is; one file would not make a wallpaper.
+                    throw new PackageExportException(
+                        $"\"{model.Title}\" is a web page outside the library ({info.FileName}); only its folder could hold everything the page needs. Import the page's folder first, then export that.");
+                }
                 if (info.IsAbsolutePath && info.Type is not (WallpaperType.url or WallpaperType.videostream))
                 {
                     infoDirectory = Directory.CreateTempSubdirectory("lively-export-");
