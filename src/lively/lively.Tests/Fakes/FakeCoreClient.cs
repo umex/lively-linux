@@ -69,10 +69,17 @@ public sealed class FakeCoreClient : ICoreClient
         return Task.FromResult(Copy(Settings));
     }
 
+    /// <summary>When set, SetSettingsAsync waits for it before it replaces <see cref="Settings"/>.</summary>
+    public TaskCompletionSource? SetSettingsGate { get; set; }
+
     /// <summary>Recorded as ("SetSettings", WallpaperVolume, "").</summary>
     public async Task SetSettingsAsync(SettingsModel settings)
     {
         await Record("SetSettings", settings.WallpaperVolume.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (SetSettingsGate is { } gate)
+        {
+            await gate.Task;
+        }
         Settings = Copy(settings);
     }
 
