@@ -17,7 +17,8 @@ namespace lively.Views.Controls
     /// <summary>
     /// Plays an animated GIF or WebP while <see cref="IsActive"/> is true, and draws nothing otherwise, so that what
     /// lies below (a thumbnail) shows. Frames are decoded off the UI thread at the size the control is shown at,
-    /// and freed again when it stops. A file that cannot be played is logged once and leaves the control empty.
+    /// and freed again when it stops. A file that cannot be played is logged once and leaves the control empty;
+    /// other failures are logged and tried again the next time.
     /// </summary>
     public class AnimatedPreview : Control
     {
@@ -153,10 +154,19 @@ namespace lively.Views.Controls
             catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {
             }
+            catch (AnimatedImageException e)
+            {
+                Logger.Warn($"Not playing the preview: {e.Message}");
+                MarkUnplayable(path);
+                if (loading == cts)
+                {
+                    loading = null;
+                }
+            }
             catch (Exception e)
             {
-                Logger.Warn(e is AnimatedImageException ? $"Not playing the preview: {e.Message}" : $"Not playing the preview {path}: {e}");
-                MarkUnplayable(path);
+                // Perhaps passing (memory, a network folder): the thumbnail stays and the next hover tries again.
+                Logger.Warn($"Not playing the preview {path}: {e}");
                 if (loading == cts)
                 {
                     loading = null;
