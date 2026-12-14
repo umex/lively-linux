@@ -111,6 +111,10 @@ namespace lively.Core.DBus
             {
                 throw new DBusErrorReplyException(CoreErrors.DisplayNotFound, e.Message);
             }
+            catch (WallpaperNotFoundException e)
+            {
+                throw new DBusErrorReplyException(CoreErrors.WallpaperNotFound, e.Message);
+            }
             catch (WallpaperPlayerException e)
             {
                 throw new DBusErrorReplyException(CoreErrors.PlayerFailed, e.Message);

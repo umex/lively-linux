@@ -126,6 +126,24 @@ public sealed class WallpaperServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Set_FolderDeletedAfterTheModelWasRead_ThrowsNotFoundAndChangesNothing()
+    {
+        var store = new MemoryLayoutStore();
+        var service = CreateService(store);
+        await service.SetWallpaperAsync(Model(waves), Display("DP-1"));
+        var model = Model(rain);
+        Directory.Delete(rain, recursive: true);
+
+        var e = await Assert.ThrowsAsync<WallpaperNotFoundException>(() => service.SetWallpaperAsync(model, Display("DP-1")));
+
+        Assert.Contains("has no LivelyInfo.json any more", e.Message);
+        Assert.Equal([("DP-1", (string?)waves)], Running(service));
+        Assert.Equal([("DP-1", waves)], store.Stored);
+        Assert.Single(factory.Created);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
     public async Task Set_Cancelled_DoesNotReportAnError()
     {
         var store = new MemoryLayoutStore();
