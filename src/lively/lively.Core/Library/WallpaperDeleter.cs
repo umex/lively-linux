@@ -53,12 +53,17 @@ namespace lively.Core.Library
         /// <summary>A wallpaper folder was deleted; the argument is its path (absolute, without a trailing separator).</summary>
         public event EventHandler<string>? Deleted;
 
+        /// <summary>Removes the renamed folder. Settable so that tests can make the removal fail.</summary>
+        internal Action<string> RemoveFolder { get; set; } = folder => Directory.Delete(folder, recursive: true);
+
         /// <summary>
         /// Deletes the wallpaper folder <paramref name="folder"/>, which must be directly in one of the library folders
         /// and have a LivelyInfo.json. It is first renamed to a hidden name, so that it can no longer be set or listed;
         /// then every display showing it is closed (WallpaperChanged with no folder), it is removed from the layout,
         /// its LivelyProperties.json copies are removed, the folder is removed and <see cref="Deleted"/> is raised.
-        /// Failures after the rename are logged; the wallpaper is gone from the library either way.
+        /// Failures after the rename are logged and <see cref="Deleted"/> is still raised, as the wallpaper is gone from
+        /// the library; a renamed folder that could not be removed is swept at the next start
+        /// (<see cref="LibraryActions.SweepWorkFolders"/>).
         /// </summary>
         /// <exception cref="WallpaperDeleteException">
         /// <see cref="WallpaperDeleteError.NotFound"/> for a folder that is not a library wallpaper,
@@ -120,11 +125,12 @@ namespace lively.Core.Library
 
             try
             {
-                Directory.Delete(work, recursive: true);
+                // A symbolic link loses the link only; links inside are removed, not followed.
+                RemoveFolder(work);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                Logger.Error($"Could not remove {work} (was {full}): {e.Message}");
+                Logger.Error($"Could not remove {work} (was {full}); it is removed at the next start: {e.Message}");
             }
 
             Logger.Info($"Deleted {full}.");
