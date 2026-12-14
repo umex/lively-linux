@@ -98,6 +98,43 @@ public class SettingsServiceTests
     }
 
     [Fact]
+    public async Task Replace_RaisesTheEventsInTheOrderOfTheReplacements()
+    {
+        using var tmp = new TempDirectory();
+        var service = new JsonSettingsService(tmp.Combine("Settings.json"));
+        var first = new SettingsModel { WallpaperVolume = 1 };
+        var second = new SettingsModel { WallpaperVolume = 2 };
+        using var inHandler = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var raised = new List<int>();
+        service.SettingsChanged += (_, s) =>
+        {
+            if (s == first)
+            {
+                inHandler.Set();
+                release.Wait(TimeSpan.FromSeconds(10));
+            }
+            lock (raised)
+            {
+                raised.Add(s.WallpaperVolume);
+            }
+        };
+
+        var replaceFirst = Task.Run(() => service.Replace(first));
+        Assert.True(inHandler.Wait(TimeSpan.FromSeconds(10)));
+        var replaceSecond = Task.Run(() => service.Replace(second));
+        await Task.Delay(100);
+
+        // The second replacement waits for the first one's event; reading the settings does not.
+        Assert.False(replaceSecond.IsCompleted);
+        Assert.Same(first, service.Settings);
+        release.Set();
+        await Task.WhenAll(replaceFirst, replaceSecond);
+        Assert.Equal([1, 2], raised);
+        Assert.Same(second, service.Settings);
+    }
+
+    [Fact]
     public void CorruptFile_IsBackedUpAndReset()
     {
         using var tmp = new TempDirectory();

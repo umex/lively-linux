@@ -26,6 +26,7 @@ public sealed class FakeCoreClient : ICoreClient
     public event EventHandler<CoreWallpaperUpdatedEventArgs>? WallpaperUpdated;
     public event EventHandler<CoreWallpaperDeletedEventArgs>? WallpaperDeleted;
     public event EventHandler<string>? WallpaperPropertiesChanged;
+    public event EventHandler<SettingsModel>? SettingsChanged;
 
     public void RaiseWallpaperChanged(string display, string? folder) => WallpaperChanged?.Invoke(this, new CoreWallpaperChangedEventArgs(display, folder));
     public void RaiseDisplaysChanged() => DisplaysChanged?.Invoke(this, EventArgs.Empty);
@@ -34,6 +35,9 @@ public sealed class FakeCoreClient : ICoreClient
     public void RaiseWallpaperUpdated(string folder) => WallpaperUpdated?.Invoke(this, new CoreWallpaperUpdatedEventArgs(folder));
     public void RaiseWallpaperDeleted(string folder) => WallpaperDeleted?.Invoke(this, new CoreWallpaperDeletedEventArgs(folder));
     public void RaiseWallpaperPropertiesChanged(string display) => WallpaperPropertiesChanged?.Invoke(this, display);
+
+    /// <summary>Raises SettingsChanged with a copy of <paramref name="settings"/>, as another client's SetSettings would.</summary>
+    public void RaiseSettingsChanged(SettingsModel settings) => SettingsChanged?.Invoke(this, Copy(settings));
 
     public Task ConnectAsync(CancellationToken ct = default)
     {

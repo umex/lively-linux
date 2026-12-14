@@ -15,6 +15,9 @@ namespace lively.Core.Settings
 
         private readonly string path;
         private readonly object sync = new();
+        // Held from a replacement until its event was raised, so that the events come in the order of the replacements;
+        // sync alone is not held while handlers run, so reading the settings never waits for them.
+        private readonly object replaceSync = new();
         private SettingsModel settings;
 
         public JsonSettingsService(string path)
@@ -41,17 +44,26 @@ namespace lively.Core.Settings
         public void Replace(SettingsModel newSettings)
         {
             ArgumentNullException.ThrowIfNull(newSettings);
-            lock (sync)
+            lock (replaceSync)
             {
-                settings = newSettings;
-                Write(settings);
+                lock (sync)
+                {
+                    settings = newSettings;
+                    Write(settings);
+                }
+                SettingsChanged?.Invoke(this, newSettings);
             }
-            SettingsChanged?.Invoke(this, newSettings);
         }
 
         public string ToJson()
         {
-            return JsonConvert.SerializeObject(Settings, Formatting.None);
+            return Serialize(Settings);
+        }
+
+        /// <summary>Settings as compact JSON, the format of GetSettings and the SettingsChanged signal.</summary>
+        public static string Serialize(SettingsModel settings)
+        {
+            return JsonConvert.SerializeObject(settings, Formatting.None);
         }
 
         public void ApplyJson(string json)

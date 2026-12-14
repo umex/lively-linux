@@ -123,5 +123,12 @@
     <signal name="WallpaperPropertiesChanged">
       <arg name="display" type="s"/>
     </signal>
+    <!--
+      the settings were replaced by SetSettings (any client), also when nothing changed; settings is the new JSON,
+      as GetSettings returns it. Sent in the order of the SetSettings calls.
+    -->
+    <signal name="SettingsChanged">
+      <arg name="settings" type="s"/>
+    </signal>
   </interface>
 </node>
