@@ -64,10 +64,13 @@ namespace lively.Services
         /// <summary>True once the settings were read from the core, until it goes away or <see cref="SetUnavailable"/>.</summary>
         public bool IsAvailable { get; private set; }
 
+        /// <summary>True until the settings were first read or the core was found unavailable.</summary>
+        public bool IsConnecting { get; private set; } = true;
+
         /// <summary><see cref="Current"/> was replaced: read, written by this UI or signalled by the core.</summary>
         public event EventHandler<SettingsModel>? Changed;
 
-        /// <summary><see cref="IsAvailable"/> changed.</summary>
+        /// <summary><see cref="IsAvailable"/> or <see cref="IsConnecting"/> changed.</summary>
         public event EventHandler? AvailableChanged;
 
         /// <summary>Reads the settings from the core; then <see cref="IsAvailable"/> is true. Errors are thrown.</summary>
@@ -206,11 +209,12 @@ namespace lively.Services
 
         private void SetAvailable(bool available)
         {
-            if (IsAvailable == available)
+            if (IsAvailable == available && !IsConnecting)
             {
                 return;
             }
             IsAvailable = available;
+            IsConnecting = false;
             AvailableChanged?.Invoke(this, EventArgs.Empty);
         }
 

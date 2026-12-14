@@ -69,11 +69,15 @@ namespace lively
                 services.AddSingleton(connection);
                 services.AddSingleton<ICoreClient>(_ => new CoreClient(connection));
             }
+            services.AddSingleton(sp => new SettingsStore(sp.GetService<ICoreClient>(), action => Dispatcher.UIThread.Post(action)));
             services.AddSingleton(sp => new LibraryViewModel(
                 sp.GetService<ICoreClient>(),
                 LibraryScanner.DefaultScanFolders,
                 action => Dispatcher.UIThread.Post(action),
-                fileManager: new FreedesktopFileManager(connection)));
+                fileManager: new FreedesktopFileManager(connection),
+                settings: sp.GetRequiredService<SettingsStore>()));
+            services.AddSingleton(sp => new SettingsViewModel(sp.GetRequiredService<SettingsStore>(),
+                sp.GetRequiredService<LibraryViewModel>()));
             services.AddTransient<MainWindow>();
             return services.BuildServiceProvider();
         }
