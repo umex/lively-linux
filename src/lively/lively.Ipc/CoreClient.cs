@@ -14,8 +14,13 @@ namespace lively.Ipc
     {
         private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
 
+        private readonly DBusConnection connection;
+        private readonly string busName;
         private readonly Core1 proxy;
         private readonly List<IDisposable> watchers = [];
+        private readonly CancellationTokenSource stopping = new();
+        private NameOwnerWatcher? ownerWatcher;
+        private Task ownerLoop = Task.CompletedTask;
         // Signals are raised one after another on a background task so that handlers keep the signal order
         // and never run on the connection's receive loop.
         private readonly Channel<Action> events = Channel.CreateUnbounded<Action>(new UnboundedChannelOptions { SingleReader = true });
@@ -26,6 +31,8 @@ namespace lively.Ipc
         public CoreClient(DBusConnection connection, string busName = Constants.DBus.DaemonBusName)
         {
             ArgumentNullException.ThrowIfNull(connection);
+            this.connection = connection;
+            this.busName = busName;
             proxy = new Core1(connection, busName, Constants.DBus.CoreObjectPath);
             eventLoop = Task.Run(RunEventsAsync);
         }
@@ -45,6 +52,8 @@ namespace lively.Ipc
         public event EventHandler<string>? WallpaperPropertiesChanged;
 
         public event EventHandler<SettingsModel>? SettingsChanged;
+
+        public event EventHandler<bool>? AvailableChanged;
 
         public async Task ConnectAsync(CancellationToken ct = default)
         {
@@ -84,6 +93,13 @@ namespace lively.Ipc
             watchers.Add(await proxy.WatchSettingsChangedAsync(
                 json => Post(() => OnSettingsChanged(json)),
                 emitOnCapturedContext: false).ConfigureAwait(false));
+            ct.ThrowIfCancellationRequested();
+            // A unique name cannot be watched (and never gets a new owner).
+            if (!busName.StartsWith(':'))
+            {
+                ownerWatcher = await connection.WatchNameOwnerAsync(busName).ConfigureAwait(false);
+                ownerLoop = WatchOwnerAsync(ownerWatcher, stopping.Token);
+            }
             connected = true;
         }
 
@@ -199,6 +215,11 @@ namespace lively.Ipc
                 return;
             }
             disposed = true;
+            // The watcher must not be disposed while the loop uses it.
+            stopping.Cancel();
+            await ownerLoop.ConfigureAwait(false);
+            stopping.Dispose();
+            ownerWatcher?.Dispose();
             foreach (var watcher in watchers)
             {
                 watcher.Dispose();
@@ -206,6 +227,50 @@ namespace lively.Ipc
             watchers.Clear();
             events.Writer.TryComplete();
             await eventLoop.ConfigureAwait(false);
+        }
+
+        /// <summary>Raises <see cref="AvailableChanged"/> for each change of the bus name's owner until disposed.</summary>
+        private async Task WatchOwnerAsync(NameOwnerWatcher watcher, CancellationToken ct)
+        {
+            try
+            {
+                var owner = watcher.GetCurrentOwner();
+                while (!ct.IsCancellationRequested)
+                {
+                    if (owner == null)
+                    {
+                        owner = await watcher.WaitForOwnerAsync(ct).ConfigureAwait(false);
+                        Logger.Info($"{busName} got an owner.");
+                        Post(() => AvailableChanged?.Invoke(this, true));
+                        continue;
+                    }
+                    // Cancelled when the owner changes or the connection is lost.
+                    using (var changed = CancellationTokenSource.CreateLinkedTokenSource(ct, watcher.GetOwnerChangedCancellationToken(owner)))
+                    {
+                        await Task.Delay(Timeout.Infinite, changed.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                    }
+                    if (ct.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    Logger.Info($"{busName} lost its owner.");
+                    Post(() => AvailableChanged?.Invoke(this, false));
+                    // Null until a new owner takes the name, or already the new owner when it was handed over.
+                    owner = watcher.GetCurrentOwner();
+                    if (owner != null)
+                    {
+                        Post(() => AvailableChanged?.Invoke(this, true));
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+            }
+            catch (Exception e)
+            {
+                // For example the connection was closed; no more owner changes are reported then.
+                Logger.Error($"Watching the owner of {busName} stopped: {e.Message}");
+            }
         }
 
         private void OnSettingsChanged(string json)

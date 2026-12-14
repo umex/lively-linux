@@ -670,6 +670,22 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
     }
 
     [DBusFact]
+    public async Task Client_ReportsWhenTheServerGoesAndComesBack()
+    {
+        await StartAsync();
+        var available = new ConcurrentQueue<bool>();
+        client.AvailableChanged += (_, a) => available.Enqueue(a);
+
+        await disposables.OfType<CoreDBusServer>().First().DisposeAsync();
+        await Wait.UntilAsync(() => available.Count == 1, "AvailableChanged(false)");
+        await StartServerAsync(service);
+        await Wait.UntilAsync(() => available.Count == 2, "AvailableChanged(true)");
+
+        Assert.Equal([false, true], available);
+        Assert.Equal(2, (await client.GetDisplaysAsync()).Count);
+    }
+
+    [DBusFact]
     public async Task SetWallpaper_WithTheDummyPlayer_EndToEnd()
     {
         var options = new CoreOptions { PlayerLogDirectory = tmp.CreateDirectory("logs") };
