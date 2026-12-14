@@ -34,6 +34,18 @@ public class LibraryScannerTests
     }
 
     [Fact]
+    public void Scan_SkipsHiddenFolders()
+    {
+        using var tmp = new TempDirectory();
+        WallpaperFixture.Create(tmp, "valid", "Rain");
+        WallpaperFixture.Create(tmp, ".import-0123", "Half imported");
+
+        var items = LibraryScanner.ScanFolders([tmp.Path]);
+
+        Assert.Equal(["Rain"], items.Select(x => x.Title));
+    }
+
+    [Fact]
     public void Scan_MissingFolder_GivesEmptyLibrary()
     {
         using var tmp = new TempDirectory();
