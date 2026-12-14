@@ -1,5 +1,6 @@
 using lively.Ipc;
 using lively.Models;
+using lively.Services;
 using lively.Tests.Fakes;
 using Tmds.DBus.Protocol;
 
@@ -352,6 +353,92 @@ public sealed class LibraryViewModelTests : IDisposable
 
         Assert.Equal("Could not change the volume: daemon is shutting down", vm.StatusMessage);
         Assert.Equal(30, vm.WallpaperVolume);
+    }
+
+    /// <summary>Connected, with a settings store that applies signals at once (no echo window).</summary>
+    private async Task<LibraryViewModel> CreateFollowingSettingsAsync(TimeSpan volumeDebounce)
+    {
+        WallpaperFixture.Create(tmp, "rain", "Rain");
+        var vm = new LibraryViewModel(core, [tmp.Path], a => a(), volumeDebounce,
+            settings: new SettingsStore(core, echoWindow: TimeSpan.Zero));
+        await vm.InitializeAsync();
+        return vm;
+    }
+
+    [Fact]
+    public async Task Initialize_TakesAnimatedPreviewsFromTheSettings()
+    {
+        core.Settings.AnimatedPreviews = false;
+
+        var vm = await CreateFollowingSettingsAsync(TimeSpan.Zero);
+
+        Assert.False(vm.AnimatedPreviews);
+        Assert.Empty(core.Calls);
+    }
+
+    [Fact]
+    public async Task SettingsChanged_SetsTheVolumeAndAnimatedPreviewsWithoutWriting()
+    {
+        var vm = await CreateFollowingSettingsAsync(TimeSpan.Zero);
+
+        core.RaiseSettingsChanged(new SettingsModel { WallpaperVolume = 65, AnimatedPreviews = false });
+        await vm.VolumeWriteTask;
+
+        Assert.Equal(65, vm.WallpaperVolume);
+        Assert.False(vm.IsMuted);
+        Assert.False(vm.AnimatedPreviews);
+        Assert.Empty(core.Calls);
+
+        core.RaiseSettingsChanged(new SettingsModel { WallpaperVolume = 0, AnimatedPreviews = true });
+
+        Assert.True(vm.IsMuted);
+        Assert.True(vm.AnimatedPreviews);
+        // Unmute restores the volume the core had before.
+        await vm.ToggleMuteCommand.ExecuteAsync(null);
+        Assert.Equal(65, vm.WallpaperVolume);
+    }
+
+    [Fact]
+    public async Task SettingsChanged_DoesNotReplaceAVolumeWaitingForTheDebounce()
+    {
+        core.Settings.WallpaperVolume = 20;
+        var vm = await CreateFollowingSettingsAsync(TimeSpan.FromMilliseconds(100));
+
+        vm.WallpaperVolume = 70;
+        // Another client's change arrives during the debounce: its other settings apply, its volume does not.
+        core.RaiseSettingsChanged(new SettingsModel { WallpaperVolume = 20, AnimatedPreviews = false });
+        Assert.Equal(70, vm.WallpaperVolume);
+        Assert.False(vm.AnimatedPreviews);
+        await vm.VolumeWriteTask;
+
+        Assert.Equal([("SetSettings", "70", "")], core.Calls);
+        Assert.Equal(70, core.Settings.WallpaperVolume);
+        Assert.Equal(70, vm.WallpaperVolume);
+    }
+
+    [Fact]
+    public async Task SettingsChanged_DuringAVolumeWrite_DoesNotMoveTheSlider()
+    {
+        var vm = await CreateFollowingSettingsAsync(TimeSpan.Zero);
+        core.SetSettingsGate = new TaskCompletionSource();
+        var values = new List<int>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(LibraryViewModel.WallpaperVolume))
+            {
+                values.Add(vm.WallpaperVolume);
+            }
+        };
+
+        vm.WallpaperVolume = 30;
+        // The echo of an earlier write, then the one of this write, both before the reply.
+        core.RaiseSettingsChanged(new SettingsModel { WallpaperVolume = 10 });
+        core.RaiseSettingsChanged(new SettingsModel { WallpaperVolume = 30 });
+        core.SetSettingsGate.SetResult();
+        await vm.VolumeWriteTask;
+
+        Assert.Equal([30], values);
+        Assert.Equal(30, core.Settings.WallpaperVolume);
     }
 
     [Fact]

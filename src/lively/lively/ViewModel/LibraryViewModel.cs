@@ -23,6 +23,7 @@ namespace lively
         private readonly List<string> wallpaperScanFolders;
         private readonly ICoreClient? core;
         private readonly IFileManager? fileManager;
+        private readonly SettingsStore settings;
         private readonly Action<Action> post;
         // Display id -> wallpaper folder, as reported by the core.
         private readonly Dictionary<string, string> running = new(StringComparer.Ordinal);
@@ -44,12 +45,17 @@ namespace lively
         /// <see cref="DefaultVolumeDebounce"/> when null.
         /// </param>
         /// <param name="fileManager">Serves Open File Location; the command reports that it is unavailable when null.</param>
+        /// <param name="settings">
+        /// The core's settings, shared with the settings page; a store of its own over <paramref name="core"/> when null.
+        /// </param>
         public LibraryViewModel(ICoreClient? core, IReadOnlyList<string> wallpaperScanFolders, Action<Action>? post = null,
-            TimeSpan? volumeDebounce = null, IFileManager? fileManager = null)
+            TimeSpan? volumeDebounce = null, IFileManager? fileManager = null, SettingsStore? settings = null)
         {
             this.core = core;
             this.fileManager = fileManager;
             this.post = post ?? (a => a());
+            this.settings = settings ?? new SettingsStore(core, this.post);
+            this.settings.Changed += (_, s) => OnSettingsChanged(s);
             this.volumeDebounce = volumeDebounce ?? DefaultVolumeDebounce;
             this.wallpaperScanFolders = wallpaperScanFolders.ToList();
             foreach (var item in LibraryScanner.ScanFolders(this.wallpaperScanFolders))
@@ -177,7 +183,7 @@ namespace lively
         private bool _animatedPreviews = true;
         /// <summary>
         /// True when a tile plays its animated preview while the pointer is over it; false turns that off for every
-        /// tile (and stops a preview that plays).
+        /// tile (and stops a preview that plays). Follows the AnimatedPreviews setting.
         /// </summary>
         public bool AnimatedPreviews
         {
@@ -196,17 +202,18 @@ namespace lively
         public const int DefaultUnmuteVolume = 50;
 
         private readonly TimeSpan volumeDebounce;
-        // One settings write at a time: each reads the settings, changes the volume and writes them back.
-        private readonly SemaphoreSlim volumeWriteLock = new(1, 1);
         private CancellationTokenSource? volumeDelay;
         // Set while the volume is taken from the core, so that it is not written back.
         private bool loadingVolume;
+        // Volume writes waiting for the debounce or running: the core's volume does not replace the user's meanwhile.
+        private int volumeWrites;
         private int lastAudibleVolume = DefaultUnmuteVolume;
 
         private int _wallpaperVolume;
         /// <summary>
-        /// The WallpaperVolume setting, 0-100; 0 mutes. Read from the core when connecting; a change is written
-        /// to the core once it stayed unchanged for the debounce time, keeping the other settings.
+        /// The WallpaperVolume setting, 0-100; 0 mutes. Read from the core when connecting and follows its
+        /// SettingsChanged signal; a change is written to the core once it stayed unchanged for the debounce time,
+        /// keeping the other settings.
         /// </summary>
         public int WallpaperVolume
         {
@@ -270,29 +277,28 @@ namespace lively
 
         private async Task WriteVolumeAsync(TimeSpan delay, CancellationToken ct)
         {
+            volumeWrites++;
             try
             {
                 if (delay > TimeSpan.Zero)
                 {
                     await Task.Delay(delay, ct);
                 }
-                await volumeWriteLock.WaitAsync(ct);
+                await settings.UpdateAsync(s =>
+                {
+                    // The value at write time: a change made while waiting for other writes is included.
+                    var volume = WallpaperVolume;
+                    if (ct.IsCancellationRequested || s.WallpaperVolume == volume)
+                    {
+                        return false; // a newer change writes, or nothing to write
+                    }
+                    s.WallpaperVolume = volume;
+                    return true;
+                });
             }
             catch (OperationCanceledException)
             {
-                return; // a newer change writes
-            }
-            try
-            {
-                // The value at write time: a change made while waiting for the lock is included.
-                var volume = WallpaperVolume;
-                var settings = await core!.GetSettingsAsync();
-                if (settings.WallpaperVolume == volume)
-                {
-                    return;
-                }
-                settings.WallpaperVolume = volume;
-                await core.SetSettingsAsync(settings);
+                // a newer change writes
             }
             catch (Exception e)
             {
@@ -301,7 +307,17 @@ namespace lively
             }
             finally
             {
-                volumeWriteLock.Release();
+                volumeWrites--;
+            }
+        }
+
+        /// <summary>The core's settings were read, written by a page or changed by another client.</summary>
+        private void OnSettingsChanged(SettingsModel s)
+        {
+            AnimatedPreviews = s.AnimatedPreviews;
+            if (volumeWrites == 0)
+            {
+                SetVolumeFromCore(s.WallpaperVolume);
             }
         }
 
@@ -341,7 +357,8 @@ namespace lively
                 }
                 OnPropertyChanged(nameof(RunningWallpapers));
                 IsPaused = await core.GetPausedAsync();
-                SetVolumeFromCore((await core.GetSettingsAsync()).WallpaperVolume);
+                // Sets the volume and the animated previews through OnSettingsChanged.
+                await settings.LoadAsync();
                 IsCoreAvailable = true;
                 NotifyCustomiseChanged();
                 StatusMessage = running.Count == 0
@@ -358,6 +375,7 @@ namespace lively
         public void SetCoreUnavailable(string message)
         {
             IsCoreAvailable = false;
+            settings.SetUnavailable();
             StatusMessage = message;
         }
 
