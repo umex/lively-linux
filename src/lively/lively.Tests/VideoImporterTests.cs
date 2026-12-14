@@ -30,7 +30,8 @@ public sealed class VideoImporterTests : IDisposable
     {
         public List<(string FileName, IReadOnlyList<string> Arguments)> Calls { get; } = [];
         public ProcessResult ProbeResult { get; set; } = new(0, ProbeJson, "");
-        public Func<ProcessResult>? Ffmpeg { get; set; }
+        /// <summary>Replaces an ffmpeg run; gets its arguments.</summary>
+        public Func<IReadOnlyList<string>, ProcessResult>? Ffmpeg { get; set; }
 
         public Task<ProcessResult> RunAsync(string fileName, IReadOnlyList<string> arguments, CancellationToken ct)
         {
@@ -41,9 +42,9 @@ public sealed class VideoImporterTests : IDisposable
             }
             if (Ffmpeg != null)
             {
-                return Task.FromResult(Ffmpeg());
+                return Task.FromResult(Ffmpeg(arguments));
             }
-            File.WriteAllText(arguments[^1], "jpeg");
+            File.WriteAllText(arguments[^1], "picture");
             return Task.FromResult(new ProcessResult(0, "", ""));
         }
     }
@@ -68,6 +69,7 @@ public sealed class VideoImporterTests : IDisposable
         Assert.Equal("video bytes", File.ReadAllText(Path.Combine(folder, "My Clip (1).mp4")));
         Assert.True(File.Exists(source));
         Assert.True(File.Exists(Path.Combine(folder, "thumbnail.jpg")));
+        Assert.True(File.Exists(Path.Combine(folder, "preview.gif")));
 
         var info = JObject.Parse(File.ReadAllText(Path.Combine(folder, "LivelyInfo.json")));
         Assert.Equal(JTokenType.Integer, info["Type"]!.Type);
@@ -77,13 +79,14 @@ public sealed class VideoImporterTests : IDisposable
         Assert.Equal("My Clip (1).mp4", (string?)info["FileName"]);
         Assert.Equal("My Clip (1)", (string?)info["Title"]);
         Assert.Equal("1920x1080 h264", (string?)info["Desc"]);
-        Assert.Equal(JTokenType.Null, info["Preview"]!.Type);
+        Assert.Equal("preview.gif", (string?)info["Preview"]);
         Assert.False(string.IsNullOrEmpty((string?)info["AppVersion"]));
 
         var scanned = LibraryScanner.ScanFolder(folder);
         Assert.NotNull(scanned);
         Assert.Equal(Path.Combine(folder, "My Clip (1).mp4"), scanned.FilePath);
         Assert.Equal(Path.Combine(folder, "thumbnail.jpg"), scanned.ThumbnailPath);
+        Assert.Equal(Path.Combine(folder, "preview.gif"), scanned.PreviewClipPath);
     }
 
     [Fact]
@@ -93,7 +96,7 @@ public sealed class VideoImporterTests : IDisposable
 
         var folder = await importer.ImportAsync(source);
 
-        Assert.Equal(2, runner.Calls.Count);
+        Assert.Equal(3, runner.Calls.Count);
         var (probe, probeArgs) = runner.Calls[0];
         Assert.Equal("/usr/bin/ffprobe", probe);
         Assert.Equal(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,width,height:format=duration", "-of", "json", source], probeArgs);
@@ -101,6 +104,11 @@ public sealed class VideoImporterTests : IDisposable
         Assert.Equal("/usr/bin/ffmpeg", ffmpeg);
         Assert.Equal(["-nostdin", "-v", "error", "-y", "-ss", "1", "-i", Path.Combine(folder, "clip.mp4"), "-frames:v", "1", "-vf", "scale=480:-2",
             Path.Combine(folder, "thumbnail.jpg")], ffmpegArgs);
+        var (previewFfmpeg, previewArgs) = runner.Calls[2];
+        Assert.Equal("/usr/bin/ffmpeg", previewFfmpeg);
+        Assert.Equal(["-nostdin", "-v", "error", "-y", "-ss", "1", "-t", "4", "-i", Path.Combine(folder, "clip.mp4"), "-an", "-vf",
+            "fps=15,scale=272:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle",
+            "-loop", "0", Path.Combine(folder, "preview.gif")], previewArgs);
     }
 
     [Theory]
@@ -117,6 +125,8 @@ public sealed class VideoImporterTests : IDisposable
 
         var args = runner.Calls[1].Arguments;
         Assert.Equal(expectedSeek, args[args.ToList().IndexOf("-ss") + 1]);
+        var previewArgs = runner.Calls[2].Arguments;
+        Assert.Equal(expectedSeek, previewArgs[previewArgs.ToList().IndexOf("-ss") + 1]);
     }
 
     [Fact]
@@ -188,7 +198,7 @@ public sealed class VideoImporterTests : IDisposable
     [Fact]
     public async Task Import_ThumbnailFails_RemovesTheFolder()
     {
-        runner.Ffmpeg = () => new ProcessResult(1, "", "Conversion failed!");
+        runner.Ffmpeg = _ => new ProcessResult(1, "", "Conversion failed!");
 
         var e = await Assert.ThrowsAsync<VideoImportException>(() => importer.ImportAsync(Source("clip.mp4")));
 
@@ -197,9 +207,89 @@ public sealed class VideoImporterTests : IDisposable
     }
 
     [Fact]
+    public async Task Import_PreviewFails_ImportsWithoutPreview()
+    {
+        runner.Ffmpeg = args =>
+        {
+            // A failed run may leave a partial file behind.
+            File.WriteAllText(args[^1], "partial");
+            return args[^1].EndsWith(".gif", StringComparison.Ordinal) ? new ProcessResult(1, "", "Conversion failed!") : new ProcessResult(0, "", "");
+        };
+
+        var folder = await importer.ImportAsync(Source("clip.mp4"));
+
+        Assert.Equal(3, runner.Calls.Count);
+        Assert.False(File.Exists(Path.Combine(folder, "preview.gif")));
+        Assert.True(File.Exists(Path.Combine(folder, "thumbnail.jpg")));
+        var info = JObject.Parse(File.ReadAllText(Path.Combine(folder, "LivelyInfo.json")));
+        Assert.Equal(JTokenType.Null, info["Preview"]!.Type);
+        Assert.Equal("thumbnail.jpg", (string?)info["Thumbnail"]);
+        var scanned = LibraryScanner.ScanFolder(folder);
+        Assert.NotNull(scanned);
+        Assert.Null(scanned.PreviewClipPath);
+    }
+
+    [Fact]
+    public async Task Import_PreviewSucceedsWithoutFile_ImportsWithoutPreview()
+    {
+        runner.Ffmpeg = args =>
+        {
+            if (!args[^1].EndsWith(".gif", StringComparison.Ordinal))
+            {
+                File.WriteAllText(args[^1], "picture");
+            }
+            return new ProcessResult(0, "", "");
+        };
+
+        var folder = await importer.ImportAsync(Source("clip.mp4"));
+
+        var info = JObject.Parse(File.ReadAllText(Path.Combine(folder, "LivelyInfo.json")));
+        Assert.Equal(JTokenType.Null, info["Preview"]!.Type);
+    }
+
+    [Fact]
+    public async Task Import_PreviewThrows_ImportsWithoutPreview()
+    {
+        runner.Ffmpeg = args =>
+        {
+            if (args[^1].EndsWith(".gif", StringComparison.Ordinal))
+            {
+                throw new System.ComponentModel.Win32Exception("out of memory");
+            }
+            File.WriteAllText(args[^1], "picture");
+            return new ProcessResult(0, "", "");
+        };
+
+        var folder = await importer.ImportAsync(Source("clip.mp4"));
+
+        Assert.False(File.Exists(Path.Combine(folder, "preview.gif")));
+        var info = JObject.Parse(File.ReadAllText(Path.Combine(folder, "LivelyInfo.json")));
+        Assert.Equal(JTokenType.Null, info["Preview"]!.Type);
+    }
+
+    [Fact]
+    public async Task Import_CancelledWhileMakingThePreview_RemovesTheFolderAndRethrows()
+    {
+        runner.Ffmpeg = args =>
+        {
+            if (args[^1].EndsWith(".gif", StringComparison.Ordinal))
+            {
+                throw new OperationCanceledException();
+            }
+            File.WriteAllText(args[^1], "picture");
+            return new ProcessResult(0, "", "");
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => importer.ImportAsync(Source("clip.mp4")));
+
+        Assert.Equal(3, runner.Calls.Count);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(wallpapers));
+    }
+
+    [Fact]
     public async Task Import_Cancelled_RemovesTheFolderAndRethrows()
     {
-        runner.Ffmpeg = () => throw new OperationCanceledException();
+        runner.Ffmpeg = _ => throw new OperationCanceledException();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => importer.ImportAsync(Source("clip.mp4")));
 
@@ -209,7 +299,7 @@ public sealed class VideoImporterTests : IDisposable
     [Fact]
     public async Task Import_UnexpectedError_IsWrappedAndRemovesTheFolder()
     {
-        runner.Ffmpeg = () => throw new System.ComponentModel.Win32Exception("permission denied");
+        runner.Ffmpeg = _ => throw new System.ComponentModel.Win32Exception("permission denied");
 
         var e = await Assert.ThrowsAsync<VideoImportException>(() => importer.ImportAsync(Source("clip.mp4")));
 
@@ -259,10 +349,12 @@ public sealed class VideoImporterTests : IDisposable
 
         Assert.Equal(Path.Combine(wallpapers, "tiny"), folder);
         Assert.True(new FileInfo(Path.Combine(folder, "thumbnail.jpg")).Length > 0);
+        Assert.Equal("GIF89a"u8.ToArray(), File.ReadAllBytes(Path.Combine(folder, "preview.gif"))[..6]);
         var item = LibraryScanner.ScanFolder(folder);
         Assert.NotNull(item);
         Assert.NotNull(item.FilePath);
         Assert.NotNull(item.ThumbnailPath);
+        Assert.Equal(Path.Combine(folder, "preview.gif"), item.PreviewClipPath);
         Assert.Equal("64x64 h264", item.LivelyInfo.Desc);
     }
 

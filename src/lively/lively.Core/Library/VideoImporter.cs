@@ -74,8 +74,8 @@ namespace lively.Core.Library
     internal sealed record VideoProbe(string Codec, int Width, int Height, double Duration);
 
     /// <summary>
-    /// Imports a video file into the library: a new wallpaper folder with a copy of the video, a thumbnail
-    /// made by ffmpeg and a LivelyInfo.json. Needs ffmpeg and ffprobe on PATH.
+    /// Imports a video file into the library: a new wallpaper folder with a copy of the video, a thumbnail and an
+    /// animated preview made by ffmpeg, and a LivelyInfo.json. Needs ffmpeg and ffprobe on PATH.
     /// </summary>
     public sealed class VideoImporter
     {
@@ -84,6 +84,13 @@ namespace lively.Core.Library
         public const string ThumbnailFileName = "thumbnail.jpg";
         /// <summary>Width in pixels of library thumbnails (tiles are 272 wide; room for scaling).</summary>
         public const int ThumbnailWidth = 480;
+        public const string PreviewFileName = "preview.gif";
+        /// <summary>Width in pixels of the animated preview: the tile's width.</summary>
+        public const int PreviewWidth = 272;
+        /// <summary>Length in seconds of the animated preview, from where the thumbnail is taken.</summary>
+        public const int PreviewSeconds = 4;
+        /// <summary>Frames per second of the animated preview.</summary>
+        public const int PreviewFrameRate = 15;
         private const int MaxErrorOutputLength = 500;
 
         private readonly string wallpapersDirectory;
@@ -158,13 +165,15 @@ namespace lively.Core.Library
                 var thumbnail = Path.Combine(folder, ThumbnailFileName);
                 var seek = probe.Duration > 0 ? Math.Min(1.0, probe.Duration / 10) : 0;
                 var thumbResult = await runner.RunAsync(ffmpeg,
-                    ["-nostdin", "-v", "error", "-y", "-ss", seek.ToString("0.###", CultureInfo.InvariantCulture), "-i", copy,
+                    ["-nostdin", "-v", "error", "-y", "-ss", FormatSeconds(seek), "-i", copy,
                         "-frames:v", "1", "-vf", $"scale={ThumbnailWidth}:-2", thumbnail],
                     ct).ConfigureAwait(false);
                 if (thumbResult.ExitCode != 0 || !File.Exists(thumbnail))
                 {
                     throw new VideoImportException($"The thumbnail of \"{fileName}\" could not be made (ffmpeg exit code {thumbResult.ExitCode}): {Shorten(thumbResult.StandardError)}");
                 }
+
+                var preview = await MakePreviewAsync(ffmpeg, copy, Path.Combine(folder, PreviewFileName), seek, ct).ConfigureAwait(false);
 
                 // Written last: a folder without LivelyInfo.json is not a wallpaper.
                 JsonStorage<LivelyInfoModel>.StoreData(Path.Combine(folder, LibraryScanner.LivelyInfoFileName), new LivelyInfoModel
@@ -174,7 +183,7 @@ namespace lively.Core.Library
                     Type = WallpaperType.video,
                     FileName = fileName,
                     Thumbnail = ThumbnailFileName,
-                    Preview = null,
+                    Preview = preview,
                     IsAbsolutePath = false,
                 });
                 Logger.Info($"Imported {path} as {folder} ({probe.Width}x{probe.Height} {probe.Codec}, {probe.Duration.ToString(CultureInfo.InvariantCulture)} s).");
@@ -199,6 +208,52 @@ namespace lively.Core.Library
                 throw new VideoImportException($"\"{fileName}\" could not be imported: {e.Message}", e);
             }
         }
+
+        /// <summary>
+        /// Makes the animated preview of the library tile: <see cref="PreviewSeconds"/> seconds from
+        /// <paramref name="seek"/>, <see cref="PreviewWidth"/> pixels wide, with a palette made for the clip.
+        /// </summary>
+        /// <returns>The preview's file name, or null when ffmpeg failed: a missing preview only logs.</returns>
+        /// <exception cref="OperationCanceledException">Cancelled.</exception>
+        private async Task<string?> MakePreviewAsync(string ffmpeg, string video, string preview, double seek, CancellationToken ct)
+        {
+            try
+            {
+                var result = await runner.RunAsync(ffmpeg, PreviewArguments(video, preview, seek), ct).ConfigureAwait(false);
+                if (result.ExitCode == 0 && File.Exists(preview) && new FileInfo(preview).Length > 0)
+                {
+                    return PreviewFileName;
+                }
+                Logger.Warn($"The preview of {video} could not be made (ffmpeg exit code {result.ExitCode}): {Shorten(result.StandardError)}");
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                Logger.Warn($"The preview of {video} could not be made: {e}");
+            }
+            try
+            {
+                File.Delete(preview);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Logger.Warn($"Could not remove {preview}: {e.Message}");
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// ffmpeg arguments for the animated preview. One pass: the scaled clip is split, one copy makes a palette
+        /// (weighted to what moves) and the other is drawn with it, with ordered dithering that keeps the file small.
+        /// </summary>
+        internal static IReadOnlyList<string> PreviewArguments(string video, string preview, double seek) =>
+        [
+            "-nostdin", "-v", "error", "-y", "-ss", FormatSeconds(seek), "-t", PreviewSeconds.ToString(CultureInfo.InvariantCulture), "-i", video,
+            "-an", "-vf",
+            $"fps={PreviewFrameRate},scale={PreviewWidth}:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle",
+            "-loop", "0", preview,
+        ];
+
+        private static string FormatSeconds(double seconds) => seconds.ToString("0.###", CultureInfo.InvariantCulture);
 
         /// <summary>Reads the JSON printed by ffprobe for the first video stream and the format duration.</summary>
         /// <exception cref="VideoImportException">The output is not JSON or has no video stream.</exception>
