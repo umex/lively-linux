@@ -120,8 +120,8 @@
               <MenuItem Header="Open File Location" Command="{Binding OpenFileLocationCommand}" CommandParameter="{Binding SelectedItem}"
                         IsEnabled="{Binding HasSelection}"/>
               <Separator/>
-              <MenuItem Header="Export Lively .zip…" Click="OnExportClick" IsEnabled="{Binding HasSelection}"/>
-              <MenuItem Header="Delete Wallpaper…" Click="OnDeleteClick" IsEnabled="{Binding HasSelection}"/>
+              <MenuItem Header="Export Lively .zip…" Click="OnExportClick" IsEnabled="{Binding CanExportOrDeleteSelected}"/>
+              <MenuItem Header="Delete Wallpaper…" Click="OnDeleteClick" IsEnabled="{Binding CanExportOrDeleteSelected}"/>
             </ContextMenu>
           </ListBox.ContextMenu>
           <ItemsControl.ItemsPanel>

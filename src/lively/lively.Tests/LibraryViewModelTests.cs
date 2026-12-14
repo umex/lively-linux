@@ -51,7 +51,8 @@ public sealed class LibraryViewModelTests : IDisposable
         vm.SelectedItem = vm.LibraryItems[0];
 
         Assert.Same(vm.LibraryItems[0], vm.SelectedItem);
-        Assert.Equal([nameof(LibraryViewModel.SelectedItem), nameof(LibraryViewModel.HasSelection)], changed);
+        Assert.Equal([nameof(LibraryViewModel.SelectedItem), nameof(LibraryViewModel.HasSelection),
+            nameof(LibraryViewModel.CanExportOrDeleteSelected)], changed);
     }
 
     [Fact]
@@ -965,6 +966,28 @@ public sealed class LibraryViewModelTests : IDisposable
         Assert.Contains(nameof(LibraryViewModel.HasSelection), changed);
         vm.SelectedItem = null;
         Assert.False(vm.HasSelection);
+    }
+
+    [Fact]
+    public async Task CanExportOrDeleteSelected_NeedsASelectionAndTheCore()
+    {
+        WallpaperFixture.Create(tmp, "rain", "Rain");
+        var vm = new LibraryViewModel(core, [tmp.Path], a => a());
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        vm.SelectedItem = vm.LibraryItems[0];
+        Assert.True(vm.HasSelection);
+        Assert.False(vm.CanExportOrDeleteSelected);
+
+        await vm.InitializeAsync();
+        Assert.True(vm.CanExportOrDeleteSelected);
+        Assert.Equal(2, changed.Count(x => x == nameof(LibraryViewModel.CanExportOrDeleteSelected)));
+
+        vm.SetCoreUnavailable("gone");
+        Assert.False(vm.CanExportOrDeleteSelected);
+        vm.SelectedItem = null;
+        Assert.False(vm.CanExportOrDeleteSelected);
     }
 
     [Fact]
