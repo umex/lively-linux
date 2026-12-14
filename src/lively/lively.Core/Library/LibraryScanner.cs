@@ -24,7 +24,7 @@ namespace lively.Core.Library
 
         /// <summary>
         /// Loads wallpapers from the given parent folders, only the top directory level is scanned.
-        /// Missing or unreadable parent folders are skipped.
+        /// Missing or unreadable parent folders and hidden folders (names starting with ".") are skipped.
         /// </summary>
         /// <returns>Wallpapers sorted by title.</returns>
         public static List<LibraryModel> ScanFolders(IEnumerable<string> parentFolders)
@@ -45,6 +45,11 @@ namespace lively.Core.Library
 
                 foreach (var dir in dirs)
                 {
+                    if (Path.GetFileName(dir).StartsWith('.'))
+                    {
+                        // Hidden folders are work folders of package imports and deletes, never wallpapers.
+                        continue;
+                    }
                     var item = ScanFolder(dir);
                     if (item != null)
                     {

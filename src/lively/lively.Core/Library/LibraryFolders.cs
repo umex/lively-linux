@@ -76,6 +76,22 @@ namespace lively.Core.Library
             }
         }
 
+        /// <summary>
+        /// Moves <paramref name="source"/>, a folder on the same file system as <paramref name="parent"/>, to a new
+        /// <see cref="UniqueFolder"/> in <paramref name="parent"/>.
+        /// </summary>
+        /// <returns>The folder it was moved to.</returns>
+        public static string MoveToUnique(string source, string parent, string slug)
+        {
+            Directory.CreateDirectory(parent);
+            lock (FolderLock)
+            {
+                var folder = UniqueFolder(parent, slug);
+                Directory.Move(source, folder);
+                return folder;
+            }
+        }
+
         /// <summary>Removes an incomplete wallpaper folder; null is ignored, failures are logged.</summary>
         public static void Delete(string? folder)
         {
