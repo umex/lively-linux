@@ -102,6 +102,12 @@ namespace lively.Core.Wallpapers
                     current = displayManager.FindById(display.Id)
                         ?? throw new ArgumentException($"Display \"{display.Id}\" is not connected.", nameof(display));
                 }
+                // The model was read before this call waited for the gate; a DeleteWallpaper may have run meanwhile.
+                if (!File.Exists(Path.Combine(model.LivelyInfoFolderPath, LibraryScanner.LivelyInfoFileName)))
+                {
+                    throw new WallpaperNotFoundException(
+                        $"\"{model.LivelyInfoFolderPath}\" has no {LibraryScanner.LivelyInfoFileName} any more (it was deleted).");
+                }
                 await SetCoreAsync(model, current, ct).ConfigureAwait(false);
             }
             finally

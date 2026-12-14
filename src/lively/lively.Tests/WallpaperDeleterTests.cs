@@ -75,6 +75,29 @@ public sealed class WallpaperDeleterTests : IDisposable
     }
 
     [Fact]
+    public async Task SetQueuedBehindDelete_DoesNotStartTheDeletedWallpaper()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.Configure = p => { if (p.Screen.Id == "DP-2") p.OnShow = _ => release.Task; };
+        var model = Model(rain);
+        // Holds the service's gate until released, so that the delete and the set below wait for it.
+        var slow = service.SetWallpaperAsync(Model(waves), displays.FindById("DP-2")!);
+        await Wait.UntilAsync(() => factory.Created.Count == 1, "slow player created");
+
+        var delete = deleter.DeleteAsync(rain);
+        var set = service.SetWallpaperAsync(model, displays.FindById("DP-1")!);
+        release.SetResult();
+        await slow;
+        await delete;
+
+        await Assert.ThrowsAsync<WallpaperNotFoundException>(() => set);
+        Assert.Equal([("DP-2", waves)], service.Wallpapers.Select(p => (p.Screen.Id, p.Model.LivelyInfoFolderPath)));
+        Assert.Equal([("DP-2", waves)], store.Stored);
+        Assert.Single(factory.Created);
+        Assert.Equal([rain], deleted);
+    }
+
+    [Fact]
     public async Task Delete_ClosesTheSpanWallpaper()
     {
         var web = WallpaperFixture.Create(tmp, "library/wallpapers/web", "Web", WallpaperType.web);

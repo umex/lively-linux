@@ -75,6 +75,9 @@ namespace lively.Core.Wallpapers
         /// <exception cref="WallpaperNotSupportedException">
         /// The wallpaper cannot span (<see cref="WallpaperPlayerFactory.CanSpan"/>); nothing was closed.
         /// </exception>
+        /// <exception cref="WallpaperNotFoundException">
+        /// The folder lost its LivelyInfo.json before the call got its turn (it was deleted); nothing was changed.
+        /// </exception>
         /// <exception cref="WallpaperPlayerException">
         /// The player failed; the layout is unchanged apart from the replaced wallpapers of the other kind.
         /// </exception>
