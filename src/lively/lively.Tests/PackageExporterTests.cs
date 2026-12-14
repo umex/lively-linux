@@ -68,6 +68,26 @@ public sealed class PackageExporterTests : IDisposable
     }
 
     [Fact]
+    public async Task Export_VideoWallpaperWithPreview_CarriesThePreview()
+    {
+        var source = WallpaperFixture.Create(tmp, "rain", "Rain");
+        File.WriteAllText(Path.Combine(source, VideoImporter.PreviewFileName), "gif");
+        var infoPath = Path.Combine(source, "LivelyInfo.json");
+        var info = JsonStorage<LivelyInfoModel>.LoadData(infoPath);
+        info.Preview = VideoImporter.PreviewFileName;
+        JsonStorage<LivelyInfoModel>.StoreData(infoPath, info);
+        var zip = tmp.Combine("rain.zip");
+
+        await exporter.ExportAsync(Model(source), zip);
+
+        Assert.Equal(["LivelyInfo.json", "preview.gif", "thumb.jpg", "wallpaper.mp4"], ZipEntries(zip));
+        var imported = Model(await new PackageImporter(tmp.Combine("other-library")).ImportAsync(zip));
+        Assert.NotNull(imported.PreviewClipPath);
+        Assert.Equal("gif", File.ReadAllText(imported.PreviewClipPath));
+        Assert.Equal("preview.gif", imported.LivelyInfo.Preview);
+    }
+
+    [Fact]
     public async Task Export_UrlWallpaper_HasOnlyItsLivelyInfo()
     {
         var folder = new WebImporter(tmp.Combine("library")).AddUrl("https://example.com/aquarium");
