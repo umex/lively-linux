@@ -107,7 +107,8 @@ public sealed class VideoImporterTests : IDisposable
         var (previewFfmpeg, previewArgs) = runner.Calls[2];
         Assert.Equal("/usr/bin/ffmpeg", previewFfmpeg);
         Assert.Equal(["-nostdin", "-v", "error", "-y", "-ss", "1", "-t", "4", "-i", Path.Combine(folder, "clip.mp4"), "-an", "-vf",
-            "fps=15,scale=272:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle",
+            "fps=15,crop=w='min(iw,ih*272/153)':h='min(ih,iw*153/272)',scale=w='min(272,iw)':h=-1:flags=lanczos,"
+                + "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle",
             "-loop", "0", Path.Combine(folder, "preview.gif")], previewArgs);
     }
 
@@ -227,6 +228,46 @@ public sealed class VideoImporterTests : IDisposable
         var scanned = LibraryScanner.ScanFolder(folder);
         Assert.NotNull(scanned);
         Assert.Null(scanned.PreviewClipPath);
+    }
+
+    [Fact]
+    public async Task Import_PreviewTooLarge_IsDiscarded()
+    {
+        importer.MaxPreviewBytes = 10;
+        runner.Ffmpeg = args =>
+        {
+            File.WriteAllText(args[^1], args[^1].EndsWith(".gif", StringComparison.Ordinal) ? "eleven byte" : "picture");
+            return new ProcessResult(0, "", "");
+        };
+
+        var folder = await importer.ImportAsync(Source("clip.mp4"));
+
+        Assert.False(File.Exists(Path.Combine(folder, "preview.gif")));
+        var info = JObject.Parse(File.ReadAllText(Path.Combine(folder, "LivelyInfo.json")));
+        Assert.Equal(JTokenType.Null, info["Preview"]!.Type);
+    }
+
+    [Fact]
+    public async Task Import_PreviewAtTheSizeLimit_IsKept()
+    {
+        importer.MaxPreviewBytes = 11;
+        runner.Ffmpeg = args =>
+        {
+            File.WriteAllText(args[^1], args[^1].EndsWith(".gif", StringComparison.Ordinal) ? "eleven byte" : "picture");
+            return new ProcessResult(0, "", "");
+        };
+
+        var folder = await importer.ImportAsync(Source("clip.mp4"));
+
+        Assert.True(File.Exists(Path.Combine(folder, "preview.gif")));
+        var info = JObject.Parse(File.ReadAllText(Path.Combine(folder, "LivelyInfo.json")));
+        Assert.Equal("preview.gif", (string?)info["Preview"]);
+    }
+
+    [Fact]
+    public void DefaultMaxPreviewBytes_IsAFewMegabytes()
+    {
+        Assert.Equal(4L * 1024 * 1024, new VideoImporter(wallpapers).MaxPreviewBytes);
     }
 
     [Fact]
@@ -356,6 +397,37 @@ public sealed class VideoImporterTests : IDisposable
         Assert.NotNull(item.ThumbnailPath);
         Assert.Equal(Path.Combine(folder, "preview.gif"), item.PreviewClipPath);
         Assert.Equal("64x64 h264", item.LivelyInfo.Desc);
+    }
+
+    [FfmpegFact]
+    public async Task PreviewArguments_CutToTheTileAndNeverEnlarge()
+    {
+        (string Source, int Width, int Height)[] cases =
+        [
+            ("1920x1080", 272, 153),
+            ("5760x1080", 272, 153),
+            ("1080x1920", 272, 153),
+            // Smaller than the tile: cut to its aspect ratio, not enlarged.
+            ("3840x64", 114, 64),
+            ("64x2160", 64, 36),
+        ];
+        var runner = new ProcessRunner();
+        foreach (var (size, width, height) in cases)
+        {
+            var video = tmp.Combine($"{size}.mp4");
+            var made = await runner.RunAsync("ffmpeg",
+                ["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", $"testsrc2=duration=1:size={size}:rate=15", "-pix_fmt", "yuv420p", video],
+                CancellationToken.None);
+            Assert.True(made.ExitCode == 0, "ffmpeg failed: " + made.StandardError);
+            var preview = tmp.Combine($"{size}.gif");
+
+            var result = await runner.RunAsync("ffmpeg", VideoImporter.PreviewArguments(video, preview, 0), CancellationToken.None);
+
+            Assert.True(result.ExitCode == 0, $"ffmpeg failed for {size}: {result.StandardError}");
+            using var codec = SkiaSharp.SKCodec.Create(preview);
+            Assert.NotNull(codec);
+            Assert.Equal((size, width, height), (size, codec.Info.Width, codec.Info.Height));
+        }
     }
 
     [FfmpegFact]
