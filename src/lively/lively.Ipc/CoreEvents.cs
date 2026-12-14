@@ -30,6 +30,18 @@ namespace lively.Ipc
         public string FolderPath { get; }
     }
 
+    /// <summary>The WallpaperDeleted signal.</summary>
+    public sealed class CoreWallpaperDeletedEventArgs : EventArgs
+    {
+        public CoreWallpaperDeletedEventArgs(string folderPath)
+        {
+            FolderPath = folderPath;
+        }
+
+        /// <summary>Wallpaper folder that was deleted.</summary>
+        public string FolderPath { get; }
+    }
+
     /// <summary>The Error signal.</summary>
     public sealed class CoreErrorEventArgs : EventArgs
     {

@@ -70,12 +70,20 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
     {
         var server = new CoreDBusServer(wallpaperService, displays, new JsonSettingsService(tmp.Combine("config", "Settings.json")),
             new VideoImporter(tmp.Combine("library", "wallpapers")), new WebImporter(tmp.Combine("library", "wallpapers")),
-            new WallpaperPropertiesService(wallpaperService, new CoreOptions { WallpaperDataDirectory = tmp.Combine("wpdata") }),
+            new LibraryActions(wallpaperService, LibraryOptions()),
+            new WallpaperPropertiesService(wallpaperService, LibraryOptions()),
             () => Interlocked.Increment(ref quitCalls));
         disposables.Add(server);
         Assert.True(await server.StartAsync(await ConnectAsync(), busName));
         return server;
     }
+
+    /// <summary>The library and LivelyProperties.json copies of the server, under the test's directory.</summary>
+    private CoreOptions LibraryOptions() => new()
+    {
+        WallpapersDirectory = tmp.Combine("library", "wallpapers"),
+        WallpaperDataDirectory = tmp.Combine("wpdata"),
+    };
 
     /// <summary>Starts the server (with fake players unless a factory is given) and a connected client.</summary>
     private async Task StartAsync(IWallpaperPlayerFactory? factory = null, CoreOptions? options = null)
@@ -404,6 +412,104 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
         Assert.False(Directory.Exists(tmp.Combine("library", "wallpapers")));
     }
 
+    private string WebPackage(string title = "Fluid") => PackageImporterTests.CreateZip(tmp.Combine("packages", "fluid.zip"),
+        ("LivelyInfo.json", PackageImporterTests.Info(title, lively.Common.WallpaperType.web, "index.html")),
+        ("index.html", "<title>Fluid</title>"));
+
+    [DBusFact]
+    public async Task ImportPackage_EndToEnd_ReturnsAWallpaperThatCanBeSet()
+    {
+        await StartAsync();
+
+        var folder = await client.ImportPackageAsync(WebPackage());
+
+        Assert.Equal(tmp.Combine("library", "wallpapers", "fluid"), folder);
+        var model = LibraryScanner.ScanFolder(folder);
+        Assert.NotNull(model);
+        Assert.Equal((lively.Common.WallpaperType.web, "Fluid"), (model.LivelyInfo.Type, model.Title));
+        await client.SetWallpaperAsync(folder, "DP-1");
+        Assert.Equal([new RunningWallpaper("DP-1", folder)], await client.GetWallpapersAsync());
+    }
+
+    [DBusFact]
+    public async Task ImportPackage_Failures_AreImportFailed()
+    {
+        await StartAsync();
+        var app = PackageImporterTests.CreateZip(tmp.Combine("packages", "game.zip"),
+            ("LivelyInfo.json", PackageImporterTests.Info("Game", lively.Common.WallpaperType.app, "game.exe")), ("game.exe", "MZ"));
+
+        Assert.Equal(CoreErrors.ImportFailed, await ErrorNameOf(() => client.ImportPackageAsync("packages/fluid.zip")));
+        Assert.Equal(CoreErrors.ImportFailed, await ErrorNameOf(() => client.ImportPackageAsync("")));
+        Assert.Equal(CoreErrors.ImportFailed, await ErrorNameOf(() => client.ImportPackageAsync(tmp.Combine("missing.zip"))));
+        var e = await Assert.ThrowsAsync<DBusErrorReplyException>(() => client.ImportPackageAsync(app));
+        Assert.Equal(CoreErrors.ImportFailed, e.ErrorName);
+        Assert.Equal("\"game.zip\" is a wallpaper of type app, which lively-linux cannot play; only video, gif, web, webaudio and url wallpapers can be imported.",
+            e.ErrorMessage);
+        Assert.Empty(Directory.GetFileSystemEntries(tmp.Combine("library", "wallpapers")));
+    }
+
+    [DBusFact]
+    public async Task ExportWallpaper_WritesAPackageThatImportsBack()
+    {
+        await StartAsync();
+        var zip = tmp.Combine("packages", "rain.zip");
+        Directory.CreateDirectory(tmp.Combine("packages"));
+
+        await client.ExportWallpaperAsync(rain + "/", zip);
+
+        var folder = await client.ImportPackageAsync(zip);
+        Assert.Equal(tmp.Combine("library", "wallpapers", "rain"), folder);
+        Assert.Equal("video", File.ReadAllText(Path.Combine(folder, "wallpaper.mp4")));
+    }
+
+    [DBusFact]
+    public async Task ExportWallpaper_Errors()
+    {
+        await StartAsync();
+
+        Assert.Equal(CoreErrors.WallpaperNotFound, await ErrorNameOf(() => client.ExportWallpaperAsync(tmp.Combine("missing"), tmp.Combine("a.zip"))));
+        Assert.Equal(CoreErrors.WallpaperNotFound, await ErrorNameOf(() => client.ExportWallpaperAsync("rain", tmp.Combine("a.zip"))));
+        var e = await Assert.ThrowsAsync<DBusErrorReplyException>(() => client.ExportWallpaperAsync(rain, tmp.Combine("nope", "a.zip")));
+        Assert.Equal(CoreErrors.Failed, e.ErrorName);
+        Assert.Equal($"The folder \"{tmp.Combine("nope")}\" does not exist.", e.ErrorMessage);
+        Assert.Equal(CoreErrors.Failed, await ErrorNameOf(() => client.ExportWallpaperAsync(rain, "a.zip")));
+    }
+
+    [DBusFact]
+    public async Task DeleteWallpaper_ClosesItEverywhere_AndSignals()
+    {
+        await StartAsync();
+        var deleted = new ConcurrentQueue<string>();
+        client.WallpaperDeleted += (_, e) => deleted.Enqueue(e.FolderPath);
+        var folder = await client.ImportPackageAsync(WebPackage());
+        await client.SetWallpaperAsync(folder, "DP-1");
+        await client.SetWallpaperAsync(folder, "HDMI-A-1");
+        await Wait.UntilAsync(() => changed.Count == 2, "WallpaperChanged signals of the sets");
+
+        await client.DeleteWallpaperAsync(folder);
+
+        Assert.Empty(await client.GetWallpapersAsync());
+        Assert.Empty(store.Stored);
+        Assert.False(Directory.Exists(folder));
+        await Wait.UntilAsync(() => deleted.Count == 1, "WallpaperDeleted signal");
+        Assert.Equal([folder], deleted);
+        // Signals keep their order: the displays are closed before the folder is reported deleted.
+        Assert.Equal([("DP-1", (string?)null), ("HDMI-A-1", null)], changed.Skip(2).OrderBy(x => x.Display));
+    }
+
+    [DBusFact]
+    public async Task DeleteWallpaper_OutsideTheLibraryOrMissing_IsWallpaperNotFound()
+    {
+        await StartAsync();
+
+        var e = await Assert.ThrowsAsync<DBusErrorReplyException>(() => client.DeleteWallpaperAsync(rain));
+        Assert.Equal(CoreErrors.WallpaperNotFound, e.ErrorName);
+        Assert.Equal($"\"{rain}\" is not a wallpaper folder of the library.", e.ErrorMessage);
+        Assert.True(Directory.Exists(rain));
+        Assert.Equal(CoreErrors.WallpaperNotFound, await ErrorNameOf(() => client.DeleteWallpaperAsync(tmp.Combine("library", "wallpapers", "gone"))));
+        Assert.Equal(CoreErrors.WallpaperNotFound, await ErrorNameOf(() => client.DeleteWallpaperAsync("")));
+    }
+
     [DBusFact]
     public async Task WallpaperUpdated_IsSignalledWhenAWebWallpaperGetsItsThumbnail()
     {
@@ -501,6 +607,7 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
         await StartAsync();
         var second = new CoreDBusServer(service, displays, new JsonSettingsService(tmp.Combine("other.json")),
             new VideoImporter(tmp.Combine("other-wallpapers")), new WebImporter(tmp.Combine("other-wallpapers")),
+            new LibraryActions(service, new CoreOptions { WallpapersDirectory = tmp.Combine("other-wallpapers"), WallpaperDataDirectory = tmp.Combine("other-wpdata") }),
             new WallpaperPropertiesService(service, new CoreOptions { WallpaperDataDirectory = tmp.Combine("other-wpdata") }), () => { });
         disposables.Add(second);
 

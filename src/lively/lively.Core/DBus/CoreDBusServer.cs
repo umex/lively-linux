@@ -20,6 +20,7 @@ namespace lively.Core.DBus
         private readonly ISettingsService settingsService;
         private readonly VideoImporter importer;
         private readonly WebImporter webImporter;
+        private readonly LibraryActions library;
         private readonly WallpaperPropertiesService propertiesService;
         private readonly Action quit;
         private CoreDBusHandler? handler;
@@ -28,15 +29,17 @@ namespace lively.Core.DBus
         /// <param name="quit">Called (on the thread pool) when a client calls Quit.</param>
         /// <param name="importer">Serves ImportVideo.</param>
         /// <param name="webImporter">Serves ImportWeb and AddUrl.</param>
+        /// <param name="library">Serves ImportPackage, ExportWallpaper and DeleteWallpaper.</param>
         /// <param name="propertiesService">Serves Get/SetWallpaperProperty(ies) and ResetWallpaperProperties.</param>
         public CoreDBusServer(IWallpaperService wallpaperService, IDisplayManager displayManager, ISettingsService settingsService,
-            VideoImporter importer, WebImporter webImporter, WallpaperPropertiesService propertiesService, Action quit)
+            VideoImporter importer, WebImporter webImporter, LibraryActions library, WallpaperPropertiesService propertiesService, Action quit)
         {
             this.wallpaperService = wallpaperService;
             this.displayManager = displayManager;
             this.settingsService = settingsService;
             this.importer = importer;
             this.webImporter = webImporter;
+            this.library = library;
             this.propertiesService = propertiesService;
             this.quit = quit;
         }
@@ -54,7 +57,7 @@ namespace lively.Core.DBus
             }
 
             var h = new CoreDBusHandler(connection, Constants.DBus.CoreObjectPath, wallpaperService, displayManager, settingsService, importer, webImporter,
-                propertiesService, quit);
+                library, propertiesService, quit);
             // The handler must be in place before the name is visible to clients.
             connection.AddMethodHandler(h);
             h.Attach();

@@ -40,6 +40,8 @@ namespace lively.Ipc
 
         public event EventHandler<CoreWallpaperUpdatedEventArgs>? WallpaperUpdated;
 
+        public event EventHandler<CoreWallpaperDeletedEventArgs>? WallpaperDeleted;
+
         public event EventHandler<string>? WallpaperPropertiesChanged;
 
         public async Task ConnectAsync(CancellationToken ct = default)
@@ -67,6 +69,10 @@ namespace lively.Ipc
             ct.ThrowIfCancellationRequested();
             watchers.Add(await proxy.WatchWallpaperUpdatedAsync(
                 folder => Post(() => WallpaperUpdated?.Invoke(this, new CoreWallpaperUpdatedEventArgs(folder))),
+                emitOnCapturedContext: false).ConfigureAwait(false));
+            ct.ThrowIfCancellationRequested();
+            watchers.Add(await proxy.WatchWallpaperDeletedAsync(
+                folder => Post(() => WallpaperDeleted?.Invoke(this, new CoreWallpaperDeletedEventArgs(folder))),
                 emitOnCapturedContext: false).ConfigureAwait(false));
             ct.ThrowIfCancellationRequested();
             watchers.Add(await proxy.WatchWallpaperPropertiesChangedAsync(
@@ -135,6 +141,25 @@ namespace lively.Ipc
         {
             ArgumentNullException.ThrowIfNull(url);
             return proxy.AddUrlAsync(url);
+        }
+
+        public Task<string> ImportPackageAsync(string path)
+        {
+            ArgumentNullException.ThrowIfNull(path);
+            return proxy.ImportPackageAsync(path);
+        }
+
+        public Task ExportWallpaperAsync(string folder, string path)
+        {
+            ArgumentNullException.ThrowIfNull(folder);
+            ArgumentNullException.ThrowIfNull(path);
+            return proxy.ExportWallpaperAsync(folder, path);
+        }
+
+        public Task DeleteWallpaperAsync(string folder)
+        {
+            ArgumentNullException.ThrowIfNull(folder);
+            return proxy.DeleteWallpaperAsync(folder);
         }
 
         public Task<string> GetWallpaperPropertiesAsync(string displayId)

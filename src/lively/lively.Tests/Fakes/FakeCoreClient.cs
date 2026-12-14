@@ -24,6 +24,7 @@ public sealed class FakeCoreClient : ICoreClient
     public event EventHandler<CoreErrorEventArgs>? Error;
     public event EventHandler<bool>? PausedChanged;
     public event EventHandler<CoreWallpaperUpdatedEventArgs>? WallpaperUpdated;
+    public event EventHandler<CoreWallpaperDeletedEventArgs>? WallpaperDeleted;
     public event EventHandler<string>? WallpaperPropertiesChanged;
 
     public void RaiseWallpaperChanged(string display, string? folder) => WallpaperChanged?.Invoke(this, new CoreWallpaperChangedEventArgs(display, folder));
@@ -31,6 +32,7 @@ public sealed class FakeCoreClient : ICoreClient
     public void RaiseError(string display, string message) => Error?.Invoke(this, new CoreErrorEventArgs(display, message));
     public void RaisePausedChanged(bool paused) => PausedChanged?.Invoke(this, paused);
     public void RaiseWallpaperUpdated(string folder) => WallpaperUpdated?.Invoke(this, new CoreWallpaperUpdatedEventArgs(folder));
+    public void RaiseWallpaperDeleted(string folder) => WallpaperDeleted?.Invoke(this, new CoreWallpaperDeletedEventArgs(folder));
     public void RaiseWallpaperPropertiesChanged(string display) => WallpaperPropertiesChanged?.Invoke(this, display);
 
     public Task ConnectAsync(CancellationToken ct = default)
@@ -75,7 +77,7 @@ public sealed class FakeCoreClient : ICoreClient
 
     public Task<bool> GetPausedAsync() => Task.FromResult(Paused);
 
-    /// <summary>Returned by ImportVideoAsync, ImportWebAsync and AddUrlAsync.</summary>
+    /// <summary>Returned by ImportVideoAsync, ImportWebAsync, AddUrlAsync and ImportPackageAsync.</summary>
     public string ImportResultFolder { get; set; } = "";
 
     public async Task<string> ImportVideoAsync(string path)
@@ -95,6 +97,17 @@ public sealed class FakeCoreClient : ICoreClient
         await Record("AddUrl", url);
         return ImportResultFolder;
     }
+
+    /// <summary>Returns <see cref="ImportResultFolder"/>.</summary>
+    public async Task<string> ImportPackageAsync(string path)
+    {
+        await Record("ImportPackage", path);
+        return ImportResultFolder;
+    }
+
+    public Task ExportWallpaperAsync(string folder, string path) => Record("ExportWallpaper", folder, path);
+
+    public Task DeleteWallpaperAsync(string folder) => Record("DeleteWallpaper", folder);
 
     /// <summary>
     /// LivelyProperties.json text per display id, returned by GetWallpaperPropertiesAsync; a display without an

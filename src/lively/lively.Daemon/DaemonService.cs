@@ -29,6 +29,7 @@ namespace lively.Daemon
         private readonly ISettingsService settingsService;
         private readonly VideoImporter importer;
         private readonly WebImporter webImporter;
+        private readonly LibraryActions library;
         private readonly WallpaperPropertiesService propertiesService;
         private readonly NowPlayingService nowPlaying;
         private readonly CancellationTokenSource stopping = new();
@@ -41,7 +42,7 @@ namespace lively.Daemon
 
         public DaemonService(DaemonOptions options, DaemonExitCode exitCode, IHostApplicationLifetime lifetime,
             IWallpaperService wallpaperService, IDisplayManager displayManager, ISettingsService settingsService, VideoImporter importer,
-            WebImporter webImporter, WallpaperPropertiesService propertiesService, NowPlayingService nowPlaying)
+            WebImporter webImporter, LibraryActions library, WallpaperPropertiesService propertiesService, NowPlayingService nowPlaying)
         {
             this.options = options;
             this.exitCode = exitCode;
@@ -51,6 +52,7 @@ namespace lively.Daemon
             this.settingsService = settingsService;
             this.importer = importer;
             this.webImporter = webImporter;
+            this.library = library;
             this.propertiesService = propertiesService;
             this.nowPlaying = nowPlaying;
         }
@@ -75,7 +77,7 @@ namespace lively.Daemon
                 return;
             }
 
-            server = new CoreDBusServer(wallpaperService, displayManager, settingsService, importer, webImporter, propertiesService, Quit);
+            server = new CoreDBusServer(wallpaperService, displayManager, settingsService, importer, webImporter, library, propertiesService, Quit);
             if (!await server.StartAsync(connection, Constants.DBus.DaemonBusName).ConfigureAwait(false))
             {
                 server = null;
