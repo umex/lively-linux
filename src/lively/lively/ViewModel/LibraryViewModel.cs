@@ -174,6 +174,17 @@ namespace lively
         /// <summary>Label of the pause button: what pressing it does.</summary>
         public string PauseButtonText => IsPaused ? "Resume" : "Pause";
 
+        private bool _animatedPreviews = true;
+        /// <summary>
+        /// True when a tile plays its animated preview while the pointer is over it; false turns that off for every
+        /// tile (and stops a preview that plays).
+        /// </summary>
+        public bool AnimatedPreviews
+        {
+            get { return _animatedPreviews; }
+            set { SetProperty(ref _animatedPreviews, value); }
+        }
+
         #endregion //status
 
         #region volume

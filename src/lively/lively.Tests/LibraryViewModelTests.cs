@@ -56,6 +56,20 @@ public sealed class LibraryViewModelTests : IDisposable
     }
 
     [Fact]
+    public void AnimatedPreviews_AreOnByDefaultAndNotify()
+    {
+        var vm = new LibraryViewModel([tmp.Path]);
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        Assert.True(vm.AnimatedPreviews);
+        vm.AnimatedPreviews = false;
+
+        Assert.False(vm.AnimatedPreviews);
+        Assert.Equal([nameof(LibraryViewModel.AnimatedPreviews)], changed);
+    }
+
+    [Fact]
     public async Task Initialize_LoadsDisplaysAndSelectsThePrimary()
     {
         core.Running.Add(new RunningWallpaper("DP-1", "/somewhere"));
