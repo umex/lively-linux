@@ -8,6 +8,7 @@
              xmlns:vm="clr-namespace:lively;assembly=lively"
              xmlns:models="clr-namespace:lively.Models;assembly=lively.Models"
              xmlns:views="clr-namespace:lively.Views.Pages;assembly=lively"
+             xmlns:controls="clr-namespace:lively.Views.Controls;assembly=lively"
              x:DataType="vm:LibraryViewModel">
 
   <UserControl.Resources>
@@ -134,6 +135,15 @@
               <Grid Width="272" Height="153">
                 <Image Source="{Binding ImagePath, Converter={StaticResource variableImage}}"
                   Stretch="UniformToFill"/>
+                <!-- Plays the preview over the thumbnail while the pointer is on the tile; empty otherwise. -->
+                <controls:AnimatedPreview Source="{Binding PreviewClipPath}" Stretch="UniformToFill" IsHitTestVisible="False">
+                  <controls:AnimatedPreview.IsActive>
+                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                      <Binding Path="$parent[ListBoxItem].IsPointerOver"/>
+                      <Binding Path="$parent[ListBox].((vm:LibraryViewModel)DataContext).AnimatedPreviews"/>
+                    </MultiBinding>
+                  </controls:AnimatedPreview.IsActive>
+                </controls:AnimatedPreview>
                 <StackPanel VerticalAlignment="Bottom" Height="60" Background="#80000000">
                   <TextBlock Margin="5,0,0,0" Text="{Binding Title}" VerticalAlignment="Bottom"/>
                   <TextBlock Margin="5,0,0,0" TextWrapping="Wrap" FontSize="12.5" Text="{Binding Desc}" Foreground="#BFFFFFFF"/>
