@@ -24,7 +24,7 @@ Video and web wallpapers play on **KDE Plasma (Wayland)** <br>
 through `lively-player-mpv` and `lively-player-web`. <br>
 Importing videos, HTML pages, website addresses and Lively `.zip` packages <br>
 (also by drag and drop), exporting and deleting wallpapers, <br>
-animated tile previews on hover, <br>
+animated tile previews on hover, a settings page, <br>
 pause / resume and restoring the wallpapers at login work. <br>
 Lively web wallpapers with a `LivelyProperties.json` can be customised, <br>
 audio visualizers get audio data through PipeWire, <br>
@@ -168,7 +168,8 @@ Interfaces, error names, `busctl` examples, start-up and the player protocol are
     A running web wallpaper with a `LivelyProperties.json` has **Customise Wallpaper** <br>
     in its menu (and **Customise…** in the top bar) for its settings on that display. <br>
     Wallpapers start muted (`WallpaperVolume` 0): **Unmute** or the volume slider turns the sound on <br>
-    (video wallpapers play at the slider's level; web wallpapers are either muted or at full volume).
+    (video wallpapers play at the slider's level; web wallpapers are either muted or at full volume). <br>
+    The **Settings** tab has **Start at login**, the wallpaper volume, **Animated previews** and **Show tray icon**.
 
     *On KDE Plasma the wallpaper covers the desktop icons and widgets <br>
     while it runs; they come back when it is closed.*
@@ -182,7 +183,7 @@ Interfaces, error names, `busctl` examples, start-up and the player protocol are
     Options: `--no-restore` (do not start the saved layout), <br>
     `--displays "DP-1:1920x1080@0,0;HDMI-A-1:2560x1440@1920,0"` (fake displays, dummy player only). <br>
     Stop it with `Ctrl+C`, `SIGTERM` or `busctl --user call io.github.lively_linux.Daemon /io/github/lively_linux/Core io.github.lively_linux.Core1 Quit`. <br>
-    Restore at login with `busctl --user call io.github.lively_linux.Daemon /io/github/lively_linux/Core io.github.lively_linux.Core1 SetSettings s '{"Startup":true}'` <br>
+    Restore at login with **Start at login** on the Settings tab, or with `busctl --user call io.github.lively_linux.Daemon /io/github/lively_linux/Core io.github.lively_linux.Core1 SetSettings s '{"Startup":true}'` <br>
     (this replaces every setting; missing ones get their defaults).
 
 7. Run the tests with:

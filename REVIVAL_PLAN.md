@@ -536,14 +536,42 @@ Notes on what was built:
   wallpapers get none (only packages that bring one); the decoded frames are not cached, so each
   hover decodes again (10–40 ms for a 4-second, 272-pixel preview).
 
-#### 5.3 Settings page (planned)
+#### 5.3 Settings page (done)
 
-- A Settings tab between Library and About: start at login, wallpaper volume (the same value as the
-  toolbar slider), animated previews (new, default on; drives `LibraryViewModel.AnimatedPreviews`)
-  and show tray icon (new, default on; used by 5.4). Language stays hidden until localization
-  exists.
-- A new Core1 signal `SettingsChanged(settings)`, so the toolbar slider, the settings page and the
-  tray stay in step.
+Notes on what was built (details in [docs/ipc.md](docs/ipc.md#settings-json)):
+
+- UI: a Settings tab between Library and About with **Start at login** (`Startup`; the daemon
+  writes or removes its autostart entry), **Show tray icon** (`ShowTrayIcon`, new, on by default;
+  nothing uses it until 5.4), the wallpaper volume (bound to the library's `WallpaperVolume`, so it
+  and the toolbar slider are one value with one 300 ms debounce) and **Animated previews**
+  (`AnimatedPreviews`, new, on by default; `LibraryViewModel.AnimatedPreviews` follows it). Language
+  stays hidden. The controls are disabled until the settings were read and while `lively-daemon`
+  does not own its bus name; the page says why.
+- `SettingsModel` gets the two new properties with `true` initializers, so a `Settings.json` or a
+  `SetSettings` JSON without them gives `true`.
+- D-Bus: a signal `SettingsChanged(s settings)` with the new settings JSON (the text `GetSettings`
+  returns), sent after every successful `SetSettings`, also when nothing changed, and not for a
+  failed one. `JsonSettingsService` raises its event while it holds a replace lock, so the signals
+  come in the order of the replacements. `CoreClient` has a `SettingsChanged` event, and an
+  `AvailableChanged` event that follows the owner of the daemon's bus name.
+- One `SettingsStore` in the UI holds the core's settings for both pages. Writes run one at a time
+  (`GetSettings`, change one setting, `SetSettings`), so the pages do not undo each other's
+  changes. It follows `SettingsChanged`, but not while it reads or writes or within 250 ms after:
+  the echo of its own last write is dropped, and any other signal in that time makes it read the
+  settings again afterwards. A volume waiting for its debounce or being written, or a switch
+  being written, is not moved by the core's settings meanwhile. When the bus name gets an owner
+  again (a restarted daemon) the store reads the settings again.
+- Tests: defaults of the new settings (new file, old file without them, `SetSettings` without
+  them), the order of the settings events, the D-Bus signal (every call, a no-op too, not for
+  invalid JSON, the same JSON as `GetSettings`), `AvailableChanged` when the server goes and comes
+  back, the store (load, serialized writes, echo dropped, other signals read again, echo window,
+  daemon gone and back), the library following the settings (volume, animated previews, a pending
+  slider not moved) and the settings view model (load, each switch written, volume shared, signals
+  from other clients, a switch not flipped back during its write, failed writes, no daemon,
+  daemon gone and back).
+- Left for later: the library page's own controls do not yet follow the daemon going away and
+  coming back (only the settings and the volume are read again); a write is still
+  read-then-replace, so a change another client makes between the two calls is lost.
 
 #### 5.4 Tray icon in the daemon (planned)
 
