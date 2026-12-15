@@ -82,6 +82,7 @@ namespace lively
                 core.PausedChanged += (_, paused) => this.post(() => IsPaused = paused);
                 core.WallpaperUpdated += (_, e) => this.post(() => OnWallpaperUpdated(e.FolderPath));
                 core.WallpaperDeleted += (_, e) => this.post(() => OnWallpaperDeleted(e.FolderPath));
+                core.AvailableChanged += (_, available) => this.post(() => OnCoreAvailableChanged(available));
             }
         }
 
@@ -376,6 +377,24 @@ namespace lively
             {
                 Logger.Error("Connecting to lively-daemon failed: " + e);
                 SetCoreUnavailable("lively-daemon is not reachable: " + Describe(e));
+            }
+        }
+
+        /// <summary>
+        /// lively-daemon exited (the page is disabled) or took its bus name again (everything is read again, as by
+        /// <see cref="InitializeAsync"/>).
+        /// </summary>
+        private void OnCoreAvailableChanged(bool available)
+        {
+            if (available)
+            {
+                Logger.Info("lively-daemon is back; reading its state again.");
+                _ = InitializeAsync();
+            }
+            else
+            {
+                Logger.Info("lively-daemon went away.");
+                SetCoreUnavailable("lively-daemon stopped; wallpapers cannot be set until it runs again.");
             }
         }
 

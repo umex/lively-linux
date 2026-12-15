@@ -97,6 +97,42 @@ public sealed class LibraryViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task DaemonGoneAndBack_DisablesThenReadsEverythingAgain()
+    {
+        var vm = await CreateConnectedAsync();
+
+        core.RaiseAvailableChanged(false);
+        Assert.False(vm.IsCoreAvailable);
+        Assert.Equal("lively-daemon stopped; wallpapers cannot be set until it runs again.", vm.StatusMessage);
+
+        // The restarted daemon restored a wallpaper and has another volume.
+        core.Running.Add(new RunningWallpaper("DP-1", "/somewhere"));
+        core.Settings.WallpaperVolume = 35;
+        core.RaiseAvailableChanged(true);
+        await Wait.UntilAsync(() => vm.IsCoreAvailable, "the library to be read again");
+
+        Assert.Equal("/somewhere", vm.RunningWallpapers["DP-1"]);
+        Assert.Equal(35, vm.WallpaperVolume);
+        Assert.Empty(core.Calls);
+    }
+
+    [Fact]
+    public async Task InitializeFailedButDaemonCameBack_BecomesAvailable()
+    {
+        // A call fails after the client connected, e.g. while the daemon is starting.
+        core.GetWallpapersError = new DBusErrorReplyException(CoreErrors.Failed, "starting");
+        core.Running.Add(new RunningWallpaper("DP-1", "/somewhere"));
+        var vm = await CreateConnectedAsync();
+        Assert.False(vm.IsCoreAvailable);
+
+        core.GetWallpapersError = null;
+        core.RaiseAvailableChanged(true);
+        await Wait.UntilAsync(() => vm.IsCoreAvailable, "the library to be read again");
+
+        Assert.Equal("/somewhere", vm.RunningWallpapers["DP-1"]);
+    }
+
+    [Fact]
     public async Task SetWallpaper_SendsFolderAndSelectedDisplay()
     {
         var vm = await CreateConnectedAsync();

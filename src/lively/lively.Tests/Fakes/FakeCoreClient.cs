@@ -49,7 +49,13 @@ public sealed class FakeCoreClient : ICoreClient
 
     public Task<IReadOnlyList<DisplayMonitor>> GetDisplaysAsync() => Task.FromResult<IReadOnlyList<DisplayMonitor>>(Displays.ToList());
 
-    public Task<IReadOnlyList<RunningWallpaper>> GetWallpapersAsync() => Task.FromResult<IReadOnlyList<RunningWallpaper>>(Running.ToList());
+    /// <summary>When set, GetWallpapersAsync throws it.</summary>
+    public Exception? GetWallpapersError { get; set; }
+
+    public Task<IReadOnlyList<RunningWallpaper>> GetWallpapersAsync() =>
+        GetWallpapersError != null
+            ? Task.FromException<IReadOnlyList<RunningWallpaper>>(GetWallpapersError)
+            : Task.FromResult<IReadOnlyList<RunningWallpaper>>(Running.ToList());
 
     public Task SetWallpaperAsync(string folder, string displayId) => Record("SetWallpaper", folder, displayId);
 
