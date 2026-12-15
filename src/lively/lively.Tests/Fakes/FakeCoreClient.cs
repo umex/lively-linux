@@ -87,6 +87,12 @@ public sealed class FakeCoreClient : ICoreClient
         return Task.FromResult(settings);
     }
 
+    /// <summary>
+    /// When true, SetSettingsAsync raises SettingsChanged with the new settings before it completes, as the daemon
+    /// sends the signal before its reply.
+    /// </summary>
+    public bool SignalSetSettings { get; set; }
+
     /// <summary>When set, SetSettingsAsync waits for it before it replaces <see cref="Settings"/>.</summary>
     public TaskCompletionSource? SetSettingsGate { get; set; }
 
@@ -101,6 +107,10 @@ public sealed class FakeCoreClient : ICoreClient
         }
         await call;
         Settings = Copy(settings);
+        if (SignalSetSettings)
+        {
+            RaiseSettingsChanged(Settings);
+        }
     }
 
     private static SettingsModel Copy(SettingsModel settings) =>

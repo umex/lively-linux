@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using lively.Ipc;
 using lively.Models;
 using lively.Services;
@@ -220,6 +221,51 @@ public sealed class SettingsViewModelTests : IDisposable
         Assert.Equal([true], startup);
         Assert.True(vm.Startup);
         Assert.DoesNotContain(core.Calls, x => x.Method == "SetSettings");
+    }
+
+    [Fact]
+    public async Task Switch_WithTheRealEchoWindow_IsNotFlippedByALateEcho()
+    {
+        // Posts run when the test drains them, as on the UI thread; the daemon signals every write.
+        var queued = new ConcurrentQueue<Action>();
+        void Drain()
+        {
+            while (queued.TryDequeue(out var action))
+            {
+                action();
+            }
+        }
+        core.SignalSetSettings = true;
+        var store = new SettingsStore(core, queued.Enqueue);
+        var library = new LibraryViewModel(core, [tmp.Path], queued.Enqueue, TimeSpan.Zero, settings: store);
+        var vm = new SettingsViewModel(store, library);
+        await library.InitializeAsync();
+        Drain();
+        var startup = new List<bool>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(SettingsViewModel.Startup))
+            {
+                startup.Add(vm.Startup);
+            }
+        };
+        var getCalls = core.GetSettingsCalls;
+
+        vm.Startup = true;
+        await vm.WriteTask;
+        // This write's echo, then a late echo of an older write, reach the UI thread after the reply.
+        core.RaiseSettingsChanged(new SettingsModel { Startup = false });
+        Drain();
+        Assert.Equal([true], startup);
+
+        await Wait.UntilAsync(() =>
+        {
+            Drain();
+            return core.GetSettingsCalls > getCalls + 1;
+        }, "a read at the end of the echo window");
+        Assert.Equal([true], startup);
+        Assert.True(vm.Startup);
+        Assert.Single(core.Calls, x => x.Method == "SetSettings");
     }
 
     [Fact]
