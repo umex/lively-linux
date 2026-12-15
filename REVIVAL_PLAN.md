@@ -546,7 +546,8 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#settings-json)):
   and the toolbar slider are one value with one 300 ms debounce) and **Animated previews**
   (`AnimatedPreviews`, new, on by default; `LibraryViewModel.AnimatedPreviews` follows it). Language
   stays hidden. The controls are disabled until the settings were read and while `lively-daemon`
-  does not own its bus name; the page says why.
+  does not own its bus name; the page says why. The volume slider is also disabled while the
+  library cannot write the volume.
 - `SettingsModel` gets the two new properties with `true` initializers, so a `Settings.json` or a
   `SetSettings` JSON without them gives `true`.
 - D-Bus: a signal `SettingsChanged(s settings)` with the new settings JSON (the text `GetSettings`
@@ -559,8 +560,15 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#settings-json)):
   changes. It follows `SettingsChanged`, but not while it reads or writes or within 250 ms after:
   the echo of its own last write is dropped, and any other signal in that time makes it read the
   settings again afterwards. A volume waiting for its debounce or being written, or a switch
-  being written, is not moved by the core's settings meanwhile. When the bus name gets an owner
-  again (a restarted daemon) the store reads the settings again.
+  being written, is not moved by the core's settings meanwhile; after a failed write it goes back
+  to the core's value. When the bus name loses its owner the Library page is disabled too; when it
+  gets an owner again (a restarted daemon) the library reads everything again, and the store the
+  settings.
+- Review fixes: the echo of a write is recognised once (the same JSON again, or the JSON of a
+  failed write, counts as another client's change); an update with nothing to write still takes
+  what it read; `JsonSettingsService` saves before it takes new settings, so a failed save changes
+  nothing; the daemon applies the settings' volume as it is when the wallpaper gate is free, so
+  changes made while a wallpaper loads end at the last one.
 - Tests: defaults of the new settings (new file, old file without them, `SetSettings` without
   them), the order of the settings events, the D-Bus signal (every call, a no-op too, not for
   invalid JSON, the same JSON as `GetSettings`), `AvailableChanged` when the server goes and comes
@@ -569,9 +577,9 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#settings-json)):
   slider not moved) and the settings view model (load, each switch written, volume shared, signals
   from other clients, a switch not flipped back during its write, failed writes, no daemon,
   daemon gone and back).
-- Left for later: the library page's own controls do not yet follow the daemon going away and
-  coming back (only the settings and the volume are read again); a write is still
-  read-then-replace, so a change another client makes between the two calls is lost.
+- Left for later: a write is still read-then-replace, so a change another client makes between
+  the two calls is lost; a daemon from before 5.3 that is still running drops the new settings
+  until it is restarted.
 
 #### 5.4 Tray icon in the daemon (planned)
 
