@@ -77,15 +77,18 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
-    public async Task Update_ThatChangesNothing_DoesNotWrite()
+    public async Task Update_ThatChangesNothing_DoesNotWriteButTakesTheRead()
     {
-        core.Settings.WallpaperVolume = 40;
         var store = CreateStore();
         await store.LoadAsync();
+        // Another client's change whose signal was not applied.
+        core.Settings = new SettingsModel { WallpaperVolume = 40, Startup = true };
 
         Assert.False(await store.UpdateAsync(SetVolume(40)));
 
         Assert.Empty(core.Calls);
+        Assert.True(store.Current!.Startup);
+        Assert.Equal(40, store.Current.WallpaperVolume);
     }
 
     [Fact]

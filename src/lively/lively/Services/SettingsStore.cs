@@ -100,6 +100,8 @@ namespace lively.Services
                 var settings = await client.GetSettingsAsync();
                 if (!change(settings))
                 {
+                    // Nothing to write, but the read is news when another client's change was not applied yet.
+                    Apply(settings);
                     return false;
                 }
                 lastWritten = Serialize(settings);
