@@ -53,8 +53,9 @@ namespace lively.Core.Tray
         public ValueTask<(int, Dictionary<string, VariantValue>)[]> GetGroupPropertiesAsync(int[] ids, string[] propertyNames)
         {
             var state = actions.State;
-            // Unknown ids are left out, as libdbusmenu does.
-            var result = ids
+            // An empty list means every item (the root included); unknown ids are left out, as libdbusmenu does.
+            var wanted = ids.Length == 0 ? [TrayMenu.RootId, .. TrayMenu.Items(state).Select(i => i.Id)] : ids;
+            var result = wanted
                 .Where(TrayMenu.Exists)
                 .Select(id => (id, TrayMenu.Properties(state, id, propertyNames)))
                 .ToArray();
