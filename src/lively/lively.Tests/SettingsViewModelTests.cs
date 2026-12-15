@@ -180,6 +180,29 @@ public sealed class SettingsViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Switch_SetToWhatTheCoreAlreadyHas_StaysWithoutWriting()
+    {
+        var (vm, _) = await CreateAsync();
+        var startup = new List<bool>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(SettingsViewModel.Startup))
+            {
+                startup.Add(vm.Startup);
+            }
+        };
+        // Another client turned it on; its signal was not applied yet (e.g. within the echo window).
+        core.Settings = new SettingsModel { Startup = true };
+
+        vm.Startup = true;
+        await vm.WriteTask;
+
+        Assert.Equal([true], startup);
+        Assert.True(vm.Startup);
+        Assert.DoesNotContain(core.Calls, x => x.Method == "SetSettings");
+    }
+
+    [Fact]
     public async Task FailedWrite_ShowsTheErrorAndPutsTheSwitchBack()
     {
         var (vm, _) = await CreateAsync();
