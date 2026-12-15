@@ -48,8 +48,9 @@ namespace lively.Core.Settings
             {
                 lock (sync)
                 {
+                    // Saved first: settings that could not be saved are not taken (and no event is raised).
+                    Write(newSettings);
                     settings = newSettings;
-                    Write(settings);
                 }
                 SettingsChanged?.Invoke(this, newSettings);
             }

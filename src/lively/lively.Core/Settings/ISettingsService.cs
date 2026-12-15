@@ -10,7 +10,7 @@ namespace lively.Core.Settings
         /// <summary>Writes <see cref="Settings"/> to disk.</summary>
         void Save();
 
-        /// <summary>Replaces, saves and raises <see cref="SettingsChanged"/>.</summary>
+        /// <summary>Saves, replaces and raises <see cref="SettingsChanged"/>. When saving fails it throws and nothing changes.</summary>
         void Replace(SettingsModel settings);
 
         /// <summary>Settings as compact JSON (the D-Bus wire format).</summary>
