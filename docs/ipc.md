@@ -279,7 +279,8 @@ absolute-path wallpaper; `xdg-open` on the folder when no file manager answers),
 - **UI:** owning `io.github.lively_linux.Lively` is the lock. A second `lively` calls
   `org.freedesktop.Application.Activate` on the first (forwarding `XDG_ACTIVATION_TOKEN` as
   `activation-token` and `DESKTOP_STARTUP_ID` as `desktop-startup-id` in `platform_data`) and exits
-  with code 0. The first instance shows and activates its window. With file arguments
+  with code 0. The first instance shows and activates its window, first handing the token of the
+  call to the window manager (see "Raising the UI's window" under [Tray icon](#tray-icon)). With file arguments
   (`lively ~/Videos/rain.mp4`, paths, `file://` URIs or `http(s)://` addresses) the second instance
   calls `Open` with their URIs instead (`file://` for paths, addresses unchanged), and the first
   instance imports them: folders and `.html`/`.htm` files with `ImportWeb`, `.zip` files with
@@ -340,6 +341,8 @@ daemon's own bus connection (`lively.Core/Tray`):
 | Bus name | `org.kde.StatusNotifierItem-<pid>-<n>`, a new `<n>` each time the icon is shown |
 | Watcher | `org.kde.StatusNotifierWatcher` at `/StatusNotifierWatcher` (a kded6 module in Plasma 6) |
 
+- **Start:** the first show and registration run in the background, so a tray that is slow to
+  answer (registration waits up to 5 s) does not hold up the daemon's start or the wallpapers.
 - **Registration:** showing the icon exports both objects, takes the bus name and calls
   `RegisterStatusNotifierItem` with that name. The daemon follows the watcher's name and registers
   again whenever it gets a new owner. In Plasma 6 the watcher is a module of kded6, so that happens
@@ -356,15 +359,32 @@ daemon's own bus connection (`lively.Core/Tray`):
   `<build>/icons/hicolor/256x256/apps`, which `IconThemePath` points at. There is no `IconPixmap`.
 - **Left click** (`Activate`) and **Open Lively:** when the UI owns `io.github.lively_linux.Lively`,
   the daemon calls `org.freedesktop.Application.Activate` on it, with the XDG activation token that
-  Plasma sent first (`ProvideXdgActivationToken`) as `activation-token`. Otherwise it starts the
-  `lively` next to `lively-daemon` (the UI's build folder holds both) with the token as
-  `XDG_ACTIVATION_TOKEN`. A daemon that runs as a systemd unit (D-Bus activation, autostart) starts
-  it through `systemd-run --user --scope`, so the UI does not end with the daemon's unit. A daemon
-  built on its own, without the UI next to it, logs that it cannot start the UI. Middle click,
+  Plasma sent first (`ProvideXdgActivationToken`) as `activation-token`; the item handles its calls
+  one at a time in the order they came, so `Activate` always finds the token sent just before it.
+  Otherwise it starts the `lively` next to `lively-daemon` (the UI's build folder holds both) with
+  the token as `XDG_ACTIVATION_TOKEN`, and without the daemon's `DESKTOP_STARTUP_ID` and the
+  variables systemd set for the daemon's unit (`INVOCATION_ID`, `JOURNAL_STREAM`, `SYSTEMD_EXEC_PID`,
+  `MEMORY_PRESSURE_WATCH`, `MEMORY_PRESSURE_WRITE`). A daemon that runs as a systemd unit (D-Bus
+  activation, autostart) starts it through `systemd-run --user --scope`, so the UI does not end with
+  the daemon's unit. systemd-run becomes the UI, so a non-zero exit within 2 s is taken as
+  systemd-run failing: the daemon logs it and starts the UI directly. Without systemd-run on PATH
+  it starts the UI directly and warns that quitting the daemon ends the UI too. A daemon built on
+  its own, without the UI next to it, logs that it cannot start the UI. Middle click,
   `ContextMenu` and the wheel do nothing; the tray shows the menu itself.
 - **Menu:** the ids never change; labels and the enabled state follow the wallpapers, and the
   daemon sends `ItemsPropertiesUpdated` for the entries that changed (and `NewToolTip`) when the
-  wallpapers pause, resume, start or close. `GetLayout` always has revision 1.
+  wallpapers pause, resume, start or close. `GetLayout` always has revision 1;
+  `GetGroupProperties` with no ids returns every item.
+- **Raising the UI's window:** the UI runs on X11 (XWayland under Plasma's Wayland session), and
+  Avalonia does not pass on activation tokens. The UI does it itself, following the X11
+  startup-notification specification: for an `Activate` or `Open` whose `platform_data` has an
+  `activation-token` (else a `desktop-startup-id`), it sets that token as the window's
+  `_NET_STARTUP_ID` and broadcasts `remove: ID="<token>"` (`_NET_STARTUP_INFO_BEGIN` /
+  `_NET_STARTUP_INFO`) before it activates the window. A UI started with `XDG_ACTIVATION_TOKEN`
+  (else `DESKTOP_STARTUP_ID`) sets the token on its first window before it is mapped, sends the
+  `remove` message once it is open, and takes both variables out of its environment. Anything that
+  fails (no X11 window, no display, no libX11) only means the token is not passed on. Whether KWin
+  honours an XDG activation token given to an XWayland window this way is not verified.
 
   | Id | Label | Action |
   | --- | --- | --- |
