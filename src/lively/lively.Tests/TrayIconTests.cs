@@ -74,9 +74,13 @@ public sealed class TrayIconTests : IAsyncLifetime
         {
             settings.Replace(new SettingsModel { ShowTrayIcon = false });
         }
-        tray = new TrayIcon(wallpapers, settings, ui, () => Interlocked.Increment(ref quitCalls), tmp.Combine("icons"), watcherName);
+        tray = CreateTray();
         await tray.StartAsync(daemon);
+        await tray.InitialUpdate;
     }
+
+    private TrayIcon CreateTray() =>
+        new(wallpapers, settings, ui, () => Interlocked.Increment(ref quitCalls), tmp.Combine("icons"), watcherName);
 
     private StatusNotifierItem Item(string name) => new(client, name, TrayIcon.ItemPath);
 
@@ -97,6 +101,24 @@ public sealed class TrayIconTests : IAsyncLifetime
         var registration = Assert.Single(watcher.Registrations);
         Assert.Equal((daemon.UniqueName, name), registration);
         Assert.Equal([name + "/StatusNotifierItem"], watcher.Items);
+    }
+
+    [DBusFact]
+    public async Task Start_DoesNotWaitForTheRegistration()
+    {
+        var watcher = await StartWatcherAsync();
+        var hold = new TaskCompletionSource();
+        watcher.Hold = hold.Task;
+        tray = CreateTray();
+
+        // A hung watcher would hold the registration for 5 s; the daemon's start goes on meanwhile.
+        await tray.StartAsync(daemon).WaitAsync(TimeSpan.FromSeconds(2));
+
+        await Wait.UntilAsync(() => watcher.Registrations.Count == 1, "registration sent");
+        Assert.False(tray.InitialUpdate.IsCompleted);
+        hold.SetResult();
+        await tray.InitialUpdate;
+        Assert.Equal([tray.ItemName + "/StatusNotifierItem"], watcher.Items);
     }
 
     [DBusFact]
