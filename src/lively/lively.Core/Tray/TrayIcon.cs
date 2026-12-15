@@ -94,9 +94,13 @@ namespace lively.Core.Tray
 
         public bool IsShown => itemName != null;
 
+        /// <summary>The first show (and registration) after <see cref="StartAsync"/>; it never fails.</summary>
+        internal Task InitialUpdate { get; private set; } = Task.CompletedTask;
+
         /// <summary>
-        /// Shows the icon when the setting says so and follows the setting and the watcher on
-        /// <paramref name="connection"/>, which stays owned by the caller. Only a broken connection makes it throw.
+        /// Follows the setting and the watcher on <paramref name="connection"/>, which stays owned by the caller, and
+        /// shows the icon in the background when the setting says so (<see cref="InitialUpdate"/>). Returns once the
+        /// watcher's name is followed; only a broken connection makes it throw.
         /// </summary>
         /// <exception cref="InvalidOperationException">Already started.</exception>
         public async Task StartAsync(DBusConnection connection)
@@ -121,11 +125,12 @@ namespace lively.Core.Tray
             wanted = settings.Settings.ShowTrayIcon;
             wallpapers.PausedChanged += OnPausedChanged;
             wallpapers.WallpaperChanged += OnWallpaperChanged;
-            await ReconcileAsync().ConfigureAwait(false);
-            if (!IsShown)
+            if (!wanted)
             {
-                Logger.Info("Tray icon hidden (ShowTrayIcon is false).");
+                Logger.Info("Tray icon off (ShowTrayIcon is false).");
             }
+            // Not awaited: registering may wait for the watcher, which must not hold up the daemon's start.
+            InitialUpdate = Task.Run(ReconcileAsync);
             watchLoop = Task.Run(() => WatchAsync(watcher, owner));
         }
 

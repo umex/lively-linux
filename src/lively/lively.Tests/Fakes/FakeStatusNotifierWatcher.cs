@@ -33,6 +33,9 @@ internal sealed class FakeStatusNotifierWatcher : DBusHandler, IStatusNotifierWa
     /// <summary>Every RegisterStatusNotifierItem call: the caller's unique name and the argument.</summary>
     public ConcurrentQueue<(string Sender, string Service)> Registrations { get; } = new();
 
+    /// <summary>When set, a registration is recorded and then waits for it before replying, as a hung watcher.</summary>
+    public Task? Hold { get; set; }
+
     /// <summary>The registered items as "&lt;bus name&gt;/&lt;path&gt;", as Plasma's watcher keeps them.</summary>
     public string[] Items
     {
@@ -95,6 +98,10 @@ internal sealed class FakeStatusNotifierWatcher : DBusHandler, IStatusNotifierWa
     {
         var sender = Sender.Value ?? string.Empty;
         Registrations.Enqueue((sender, serviceOrPath));
+        if (Hold is { } hold)
+        {
+            await hold;
+        }
         var (service, path) = serviceOrPath.StartsWith('/') ? (sender, serviceOrPath) : (serviceOrPath, "/StatusNotifierItem");
         var id = service + path;
         var watcher = await Connection.WatchNameOwnerAsync(service);
