@@ -235,6 +235,29 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
+    public async Task SignalDuringARead_IsReadAgainAfterTheReadIsApplied()
+    {
+        var store = CreateStore();
+        await store.LoadAsync();
+        core.Settings = new SettingsModel { WallpaperVolume = 10 };
+        var reply = new TaskCompletionSource();
+        core.NextGetSettingsGate = reply;
+        var changed = new List<int>();
+        store.Changed += (_, s) => changed.Add(s.WallpaperVolume);
+
+        var load = store.LoadAsync(); // has read 10, the reply is on its way
+        core.Settings = new SettingsModel { WallpaperVolume = 20 };
+        core.RaiseSettingsChanged(core.Settings);
+        Assert.Empty(changed);
+        reply.SetResult();
+        await load;
+
+        // The older read first, then the read it caused: the core's value stays.
+        Assert.Equal([10, 20], changed);
+        Assert.Equal(20, store.Current!.WallpaperVolume);
+    }
+
+    [Fact]
     public async Task Signal_WithinTheEchoWindow_IsReadAgainWhenTheWindowEnds()
     {
         // Posts run when the test drains them, as on the UI thread.

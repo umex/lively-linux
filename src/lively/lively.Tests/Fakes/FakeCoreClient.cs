@@ -69,10 +69,22 @@ public sealed class FakeCoreClient : ICoreClient
     /// <summary>Number of GetSettingsAsync calls.</summary>
     public int GetSettingsCalls { get; private set; }
 
+    /// <summary>
+    /// When set, the next GetSettingsAsync reads the settings at once but replies only once it completes, like a reply
+    /// still on its way; it is used once.
+    /// </summary>
+    public TaskCompletionSource? NextGetSettingsGate { get; set; }
+
     public Task<SettingsModel> GetSettingsAsync()
     {
         GetSettingsCalls++;
-        return Task.FromResult(Copy(Settings));
+        var settings = Copy(Settings);
+        if (NextGetSettingsGate is { } gate)
+        {
+            NextGetSettingsGate = null;
+            return gate.Task.ContinueWith(_ => settings, TaskContinuationOptions.ExecuteSynchronously);
+        }
+        return Task.FromResult(settings);
     }
 
     /// <summary>When set, SetSettingsAsync waits for it before it replaces <see cref="Settings"/>.</summary>
