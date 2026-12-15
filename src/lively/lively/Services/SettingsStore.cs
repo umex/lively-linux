@@ -40,7 +40,7 @@ namespace lively.Services
         private bool quiet;
         // A signal was not applied during a read, write or window: read again when they are over.
         private bool missed;
-        // JSON of the settings this store wrote last, to recognise their echo.
+        // JSON of the settings this store wrote last, until their echo came: recognises that one signal.
         private string? lastWritten;
 
         /// <param name="core">Client of lively-daemon, null when the core is not reachable.</param>
@@ -103,7 +103,16 @@ namespace lively.Services
                     return false;
                 }
                 lastWritten = Serialize(settings);
-                await client.SetSettingsAsync(settings);
+                try
+                {
+                    await client.SetSettingsAsync(settings);
+                }
+                catch
+                {
+                    // The core may not have these settings: a signal that carries them is not this write's echo.
+                    lastWritten = null;
+                    throw;
+                }
                 Apply(settings);
                 return true;
             });
@@ -170,12 +179,17 @@ namespace lively.Services
         {
             if (busy > 0 || quiet)
             {
-                if (lastWritten == null || Serialize(settings) != lastWritten)
+                if (lastWritten != null && Serialize(settings) == lastWritten)
+                {
+                    lastWritten = null; // the echo comes once; the same JSON again is another client's write
+                }
+                else
                 {
                     missed = true;
                 }
                 return;
             }
+            lastWritten = null;
             Apply(settings);
         }
 
