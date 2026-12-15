@@ -22,8 +22,12 @@ namespace lively.Core.Tray
 
         /// <param name="iconThemePath">An icon theme base directory (with <c>hicolor/&lt;size&gt;/apps</c>) that holds
         /// the icon, for builds that are not installed.</param>
+        /// <remarks>
+        /// Calls run one at a time in the order they came: Plasma sends ProvideXdgActivationToken and Activate back to
+        /// back, and Activate must find the token.
+        /// </remarks>
         public StatusNotifierItemHandler(DBusConnection connection, string path, string menuPath, string iconThemePath, ITrayActions actions)
-            : base(connection, path, handlesChildPaths: false, synchronizationContext: new SynchronizationContext())
+            : base(connection, path, handlesChildPaths: false, synchronizationContext: new SerialSynchronizationContext())
         {
             this.actions = actions;
             this.menuPath = new ObjectPath(menuPath);
@@ -85,7 +89,7 @@ namespace lively.Core.Tray
         public ValueTask ActivateAsync(int x, int y)
         {
             Logger.Info("Tray icon clicked: Open Lively.");
-            // Not awaited: the host gets its reply at once.
+            // Not awaited: the host gets its reply at once. The token is taken before the first await.
             _ = OpenAsync();
             return ValueTask.CompletedTask;
         }

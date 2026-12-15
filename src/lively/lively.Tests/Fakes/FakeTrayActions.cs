@@ -13,11 +13,23 @@ internal sealed class FakeTrayActions : ITrayActions
 
     public string? Token { get; private set; }
 
-    public void ProvideActivationToken(string token) => Token = token;
+    /// <summary>How long storing a token takes; widens the window in which a call run out of order would miss it.</summary>
+    public TimeSpan TokenDelay { get; set; }
+
+    /// <summary>The token each <see cref="OpenUiAsync"/> found (and took), in call order.</summary>
+    public ConcurrentQueue<string?> OpenedWithToken { get; } = new();
+
+    public void ProvideActivationToken(string token)
+    {
+        Thread.Sleep(TokenDelay);
+        Token = token;
+    }
 
     public Task OpenUiAsync()
     {
         Calls.Enqueue("open");
+        OpenedWithToken.Enqueue(Token);
+        Token = null;
         return Task.CompletedTask;
     }
 
