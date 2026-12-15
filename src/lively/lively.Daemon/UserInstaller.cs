@@ -7,7 +7,8 @@ namespace lively.Daemon
 {
     /// <summary>
     /// Per-user desktop integration, written from the templates in the daemon's <c>data</c> directory:
-    /// the D-Bus activation file (<c>&lt;dataHome&gt;/dbus-1/services</c>), the application launcher
+    /// the D-Bus activation file (<c>&lt;dataHome&gt;/dbus-1/services</c>), the icon in the user's hicolor theme
+    /// (<c>&lt;dataHome&gt;/icons/hicolor/256x256/apps</c>, found by name by the tray), the application launcher
     /// (<c>&lt;dataHome&gt;/applications</c>) and the login autostart entry (<c>&lt;configHome&gt;/autostart</c>).
     /// Every operation is idempotent; directories are created as needed.
     /// </summary>
@@ -44,6 +45,7 @@ namespace lively.Daemon
             ServicePath = Path.Combine(dataHome, "dbus-1", "services", ServiceFileName);
             LauncherPath = Path.Combine(dataHome, "applications", LauncherFileName);
             AutostartPath = Path.Combine(configHome, "autostart", AutostartFileName);
+            ThemeIconPath = Path.Combine(dataHome, "icons", "hicolor", "256x256", "apps", IconFileName);
         }
 
         public string ServicePath { get; }
@@ -55,7 +57,10 @@ namespace lively.Daemon
         /// <summary>Referenced by absolute path from the launcher.</summary>
         public string IconPath => Path.Combine(dataDir, IconFileName);
 
-        /// <summary>Writes the activation file and, unless no UI was given, the launcher.</summary>
+        /// <summary>The copy of <see cref="IconPath"/> in the user's hicolor icon theme (a 256×256 PNG).</summary>
+        public string ThemeIconPath { get; }
+
+        /// <summary>Writes the activation file, the theme icon and, unless no UI was given, the launcher.</summary>
         /// <returns>The files written.</returns>
         /// <exception cref="IOException">
         /// A template or the icon is missing, a bare host name is not on PATH, or a file cannot be written.
@@ -65,12 +70,14 @@ namespace lively.Daemon
             var written = new List<string>();
             WriteFile(ServicePath, Render(ServiceFileName, ("@EXEC@", QuoteExec(WithAbsoluteFileName(daemon), desktopEntry: false))));
             written.Add(ServicePath);
+            if (!File.Exists(IconPath))
+            {
+                throw new FileNotFoundException("Icon not found: " + IconPath, IconPath);
+            }
+            WriteFile(ThemeIconPath, File.ReadAllBytes(IconPath));
+            written.Add(ThemeIconPath);
             if (ui != null)
             {
-                if (!File.Exists(IconPath))
-                {
-                    throw new FileNotFoundException("Icon not found: " + IconPath, IconPath);
-                }
                 WriteFile(LauncherPath, Render(LauncherFileName, ("@UI_EXEC@", QuoteExec(WithAbsoluteFileName(ui))), ("@ICON@", EscapeValue(IconPath))));
                 written.Add(LauncherPath);
                 UpdateDesktopDatabase();
@@ -78,12 +85,12 @@ namespace lively.Daemon
             return written;
         }
 
-        /// <summary>Removes the activation file, the launcher and the autostart entry.</summary>
+        /// <summary>Removes the activation file, the theme icon, the launcher and the autostart entry.</summary>
         /// <returns>The files that existed and were removed.</returns>
         public IReadOnlyList<string> Uninstall()
         {
             var removed = new List<string>();
-            foreach (var path in new[] { ServicePath, LauncherPath, AutostartPath })
+            foreach (var path in new[] { ServicePath, ThemeIconPath, LauncherPath, AutostartPath })
             {
                 if (File.Exists(path))
                 {
@@ -175,16 +182,19 @@ namespace lively.Daemon
         }
 
         /// <returns>False when the file already had this content.</returns>
-        private static bool WriteFile(string path, string content)
+        private static bool WriteFile(string path, string content) => WriteFile(path, Encoding.UTF8.GetBytes(content));
+
+        /// <returns>False when the file already had this content.</returns>
+        private static bool WriteFile(string path, byte[] content)
         {
-            if (File.Exists(path) && File.ReadAllText(path) == content)
+            if (File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(content))
             {
                 return false;
             }
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             // Written next to the target and renamed, so the bus never reads a half-written file.
             var tmp = path + ".tmp";
-            File.WriteAllText(tmp, content);
+            File.WriteAllBytes(tmp, content);
             File.Move(tmp, path, overwrite: true);
             return true;
         }
