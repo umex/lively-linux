@@ -304,7 +304,11 @@ namespace lively.Core.Tray
             {
                 Logger.Debug($"Releasing {name} failed: {e.Message}");
             }
-            RemoveObjects(c);
+            finally
+            {
+                // Whatever the release did: objects left behind would make every later show fail to export them.
+                RemoveObjects(c);
+            }
             Logger.Info($"Tray icon hidden (released {name}).");
         }
 
