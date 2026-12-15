@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using lively.Core.Wallpapers;
 using lively.Daemon;
 
@@ -39,8 +40,9 @@ public sealed class UserInstallerTests : IDisposable
         var written = Create().Install();
 
         var service = Path.Combine(dataHome, "dbus-1", "services", "io.github.lively_linux.Daemon.service");
+        var icon = Path.Combine(dataHome, "icons", "hicolor", "256x256", "apps", "io.github.lively_linux.Lively.png");
         var launcher = Path.Combine(dataHome, "applications", "io.github.lively_linux.Lively.desktop");
-        Assert.Equal([service, launcher], written);
+        Assert.Equal([service, icon, launcher], written);
 
         Assert.Equal("[D-BUS Service]", File.ReadLines(service).First());
         Assert.Equal("io.github.lively_linux.Daemon", ValueOf(service, "Name"));
@@ -50,19 +52,46 @@ public sealed class UserInstallerTests : IDisposable
         Assert.Equal("Lively Wallpaper", ValueOf(launcher, "Name"));
         Assert.Equal("/usr/bin/dotnet \"/opt/my apps/lively.dll\" %U", ValueOf(launcher, "Exec"));
         Assert.Contains("video/mp4;", ValueOf(launcher, "MimeType"));
-        var icon = ValueOf(launcher, "Icon");
-        Assert.True(Path.IsPathRooted(icon));
-        Assert.True(File.Exists(icon), icon);
+        var launcherIcon = ValueOf(launcher, "Icon");
+        Assert.True(Path.IsPathRooted(launcherIcon));
+        Assert.True(File.Exists(launcherIcon), launcherIcon);
         Assert.DoesNotContain("@", File.ReadAllText(service) + File.ReadAllText(launcher));
     }
 
     [Fact]
-    public void Install_WithoutUi_WritesOnlyTheActivationFile()
+    public void Install_WithoutUi_WritesTheActivationFileAndTheIcon()
     {
         var installer = Create(withUi: false);
 
-        Assert.Equal([installer.ServicePath], installer.Install());
+        Assert.Equal([installer.ServicePath, installer.ThemeIconPath], installer.Install());
         Assert.False(File.Exists(installer.LauncherPath));
+    }
+
+    [Fact]
+    public void Install_CopiesTheIconIntoTheUsersHicolorTheme()
+    {
+        var installer = Create();
+
+        installer.Install();
+
+        Assert.Equal(Path.Combine(dataHome, "icons", "hicolor", "256x256", "apps", "io.github.lively_linux.Lively.png"), installer.ThemeIconPath);
+        Assert.Equal(File.ReadAllBytes(installer.IconPath), File.ReadAllBytes(installer.ThemeIconPath));
+        var png = File.ReadAllBytes(installer.ThemeIconPath);
+        // A 256x256 PNG: the IHDR width and height, big-endian.
+        Assert.Equal((256, 256), (BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16)), BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20))));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(installer.ThemeIconPath)!, "*.tmp"));
+    }
+
+    [Fact]
+    public void Install_ReplacesAChangedIcon()
+    {
+        var installer = Create();
+        Directory.CreateDirectory(Path.GetDirectoryName(installer.ThemeIconPath)!);
+        File.WriteAllText(installer.ThemeIconPath, "old");
+
+        installer.Install();
+
+        Assert.Equal(File.ReadAllBytes(installer.IconPath), File.ReadAllBytes(installer.ThemeIconPath));
     }
 
     [Fact]
@@ -128,7 +157,7 @@ public sealed class UserInstallerTests : IDisposable
 
         var removed = installer.Uninstall();
 
-        Assert.Equal([installer.ServicePath, installer.LauncherPath, installer.AutostartPath], removed);
+        Assert.Equal([installer.ServicePath, installer.ThemeIconPath, installer.LauncherPath, installer.AutostartPath], removed);
         Assert.All(removed, p => Assert.False(File.Exists(p), p));
         Assert.Empty(installer.Uninstall());
     }
