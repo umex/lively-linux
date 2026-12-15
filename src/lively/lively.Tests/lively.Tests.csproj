@@ -25,6 +25,8 @@
   <ItemGroup>
     <!-- The fake MPRIS player of NowPlayingServiceTests. -->
     <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.mpris.MediaPlayer2.Player.xml" Link="Fakes\org.mpris.MediaPlayer2.Player.xml" DBusGeneratorMode="Handler" Namespace="lively.Tests.Fakes.Mpris" Visibility="internal" />
+    <!-- The fake UI of UiLauncherTests. -->
+    <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.freedesktop.Application.xml" Link="Fakes\org.freedesktop.Application.xml" DBusGeneratorMode="Handler" Namespace="lively.Tests.Fakes.FreeDesktop" Visibility="internal" />
   </ItemGroup>
 
   <ItemGroup>
