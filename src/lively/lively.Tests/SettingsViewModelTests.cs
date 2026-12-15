@@ -137,6 +137,26 @@ public sealed class SettingsViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task VolumeSlider_IsDisabledWhileTheLibraryCannotWrite()
+    {
+        // The library's start failed after the client connected.
+        core.GetWallpapersError = new DBusErrorReplyException(CoreErrors.Failed, "starting");
+        var (vm, library) = await CreateAsync();
+        var notified = new List<string?>();
+        vm.PropertyChanged += (_, e) => notified.Add(e.PropertyName);
+        Assert.False(library.IsCoreAvailable);
+        Assert.False(vm.IsVolumeAvailable);
+
+        core.GetWallpapersError = null;
+        core.RaiseAvailableChanged(true);
+
+        Assert.True(library.IsCoreAvailable);
+        Assert.True(vm.IsCoreAvailable);
+        Assert.True(vm.IsVolumeAvailable);
+        Assert.Contains(nameof(SettingsViewModel.IsVolumeAvailable), notified);
+    }
+
+    [Fact]
     public async Task SettingsChanged_FromAnotherClient_UpdatesEveryControlWithoutWriting()
     {
         var (vm, library) = await CreateAsync();
