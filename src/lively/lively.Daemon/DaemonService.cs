@@ -4,6 +4,7 @@ using lively.Core.Display;
 using lively.Core.Library;
 using lively.Core.NowPlaying;
 using lively.Core.Settings;
+using lively.Core.Tray;
 using lively.Core.Wallpapers;
 using lively.Models;
 using Microsoft.Extensions.Hosting;
@@ -13,8 +14,8 @@ namespace lively.Daemon
 {
     /// <summary>
     /// Connects to the session bus, publishes the core as <see cref="Constants.DBus.DaemonBusName"/>,
-    /// starts display watching and the now-playing service, and restores the saved wallpapers. Stopping closes every
-    /// player.
+    /// starts display watching, the now-playing service and the tray icon, and restores the saved wallpapers. Stopping
+    /// closes every player.
     /// Keeps the login autostart entry in line with <see cref="SettingsModel.Startup"/>.
     /// </summary>
     public sealed class DaemonService : IHostedService
@@ -35,6 +36,7 @@ namespace lively.Daemon
         private readonly CancellationTokenSource stopping = new();
         private DBusConnection? connection;
         private CoreDBusServer? server;
+        private TrayIcon? tray;
         private Task? restoreTask;
         // Settings change on D-Bus handler threads; one writer at a time.
         private readonly object autostartLock = new();
@@ -110,6 +112,17 @@ namespace lively.Daemon
                 Logger.Error("Starting the now-playing service failed: " + e);
             }
 
+            tray = new TrayIcon(wallpaperService, settingsService, new UiLauncher(), lifetime.StopApplication, Path.Combine(AppContext.BaseDirectory, "icons"));
+            try
+            {
+                await tray.StartAsync(connection).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                // The daemon works without its icon.
+                Logger.Error("Starting the tray icon failed: " + e);
+            }
+
             settingsService.SettingsChanged += OnSettingsChanged;
             ApplyAutostart(settingsService.Settings.Startup);
 
@@ -138,6 +151,11 @@ namespace lively.Daemon
 
             Logger.Info("Stopping.");
             settingsService.SettingsChanged -= OnSettingsChanged;
+            // First, so the icon goes away at once and its menu is not used while the wallpapers close.
+            if (tray != null)
+            {
+                await tray.DisposeAsync().ConfigureAwait(false);
+            }
             if (restoreTask != null)
             {
                 await restoreTask.ConfigureAwait(false);
