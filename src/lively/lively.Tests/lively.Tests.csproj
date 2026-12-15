@@ -6,8 +6,9 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <!-- The D-Bus generator emits an internal Tmds.DBus.Protocol.DBusHandler in every project that has a handler;
-         lively.Core's is visible here through InternalsVisibleTo, and this project's own one is the one to use. -->
-    <NoWarn>$(NoWarn);CS0436</NoWarn>
+         lively.Core's is visible here through InternalsVisibleTo, and this project's own one is the one to use.
+         CS8981: the proxy of com.canonical.dbusmenu is a class named after the interface, "dbusmenu". -->
+    <NoWarn>$(NoWarn);CS0436;CS8981</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -25,6 +26,10 @@
   <ItemGroup>
     <!-- The fake MPRIS player of NowPlayingServiceTests. -->
     <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.mpris.MediaPlayer2.Player.xml" Link="Fakes\org.mpris.MediaPlayer2.Player.xml" DBusGeneratorMode="Handler" Namespace="lively.Tests.Fakes.Mpris" Visibility="internal" />
+    <!-- The fake tray (StatusNotifierWatcher) and the clients that read the tray icon and its menu in TrayIconTests. -->
+    <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.kde.StatusNotifierWatcher.xml" Link="Fakes\org.kde.StatusNotifierWatcher.xml" DBusGeneratorMode="Handler" Namespace="lively.Tests.Fakes.Tray" Visibility="internal" />
+    <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.kde.StatusNotifierItem.xml" Link="Fakes\org.kde.StatusNotifierItem.xml" DBusGeneratorMode="Proxy" Namespace="lively.Tests.Fakes.Tray" Visibility="internal" />
+    <AdditionalFiles Include="..\lively.Ipc\dbus-xml\com.canonical.dbusmenu.xml" Link="Fakes\com.canonical.dbusmenu.xml" DBusGeneratorMode="Proxy" Namespace="lively.Tests.Fakes.Tray" Visibility="internal" />
     <!-- The fake UI of UiLauncherTests. -->
     <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.freedesktop.Application.xml" Link="Fakes\org.freedesktop.Application.xml" DBusGeneratorMode="Handler" Namespace="lively.Tests.Fakes.FreeDesktop" Visibility="internal" />
   </ItemGroup>

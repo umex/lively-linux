@@ -1,0 +1,318 @@
+using System.Collections.Concurrent;
+using lively.Core.Settings;
+using lively.Core.Tray;
+using lively.Ipc;
+using lively.Models;
+using lively.Tests.Fakes;
+using lively.Tests.Fakes.Tray;
+using Tmds.DBus.Protocol;
+
+namespace lively.Tests;
+
+/// <summary>
+/// The tray icon on the session bus against a fake StatusNotifierWatcher under a private name, read by a client the way
+/// a system tray reads it. Each test has its own watcher name; the item names hold the test process's id.
+/// </summary>
+public sealed class TrayIconTests : IAsyncLifetime
+{
+    private readonly string watcherName = "io.github.lively_linux.Test.W" + Guid.NewGuid().ToString("N");
+    private readonly TempDirectory tmp = new();
+    private readonly FakeWallpaperService wallpapers = new();
+    private readonly FakeUiLauncher ui = new();
+    private readonly List<DBusConnection> connections = [];
+    private readonly List<FakeStatusNotifierWatcher> watchers = [];
+    private JsonSettingsService settings = null!;
+    private DBusConnection daemon = null!;
+    private DBusConnection client = null!;
+    private TrayIcon tray = null!;
+    private int quitCalls;
+
+    public async Task InitializeAsync()
+    {
+        settings = new JsonSettingsService(tmp.Combine("config", "Settings.json"));
+        daemon = await ConnectAsync();
+        client = await ConnectAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (tray != null)
+        {
+            await tray.DisposeAsync();
+        }
+        foreach (var w in watchers)
+        {
+            await w.ReleaseAsync();
+        }
+        foreach (var c in connections)
+        {
+            c.Dispose();
+        }
+        tmp.Dispose();
+    }
+
+    private async Task<DBusConnection> ConnectAsync()
+    {
+        var connection = new DBusConnection(DBusAddress.Session!);
+        connections.Add(connection);
+        await connection.ConnectAsync();
+        return connection;
+    }
+
+    /// <summary>A watcher on a connection of its own, like kded's.</summary>
+    private async Task<FakeStatusNotifierWatcher> StartWatcherAsync()
+    {
+        var watcher = new FakeStatusNotifierWatcher(await ConnectAsync(), watcherName);
+        watchers.Add(watcher);
+        await watcher.StartAsync();
+        return watcher;
+    }
+
+    private async Task StartTrayAsync(bool showTrayIcon = true)
+    {
+        if (!showTrayIcon)
+        {
+            settings.Replace(new SettingsModel { ShowTrayIcon = false });
+        }
+        tray = new TrayIcon(wallpapers, settings, ui, () => Interlocked.Increment(ref quitCalls), tmp.Combine("icons"), watcherName);
+        await tray.StartAsync(daemon);
+    }
+
+    private StatusNotifierItem Item(string name) => new(client, name, TrayIcon.ItemPath);
+
+    private dbusmenu Menu(string name) => new(client, name, TrayIcon.MenuPath);
+
+    private Task<bool> HasOwnerAsync(string name) => DBusActivation.NameHasOwnerAsync(client, name);
+
+    [DBusFact]
+    public async Task Start_RegistersAnOwnNameWithTheWatcher()
+    {
+        var watcher = await StartWatcherAsync();
+
+        await StartTrayAsync();
+
+        var name = tray.ItemName;
+        Assert.NotNull(name);
+        Assert.StartsWith($"org.kde.StatusNotifierItem-{Environment.ProcessId}-", name);
+        var registration = Assert.Single(watcher.Registrations);
+        Assert.Equal((daemon.UniqueName, name), registration);
+        Assert.Equal([name + "/StatusNotifierItem"], watcher.Items);
+    }
+
+    [DBusFact]
+    public async Task Item_HasThePropertiesATrayReads()
+    {
+        await StartWatcherAsync();
+        await StartTrayAsync();
+        wallpapers.Run("DP-1");
+        var item = Item(tray.ItemName!);
+
+        var p = await item.GetPropertiesAsync();
+
+        Assert.Equal("ApplicationStatus", p.Category);
+        Assert.Equal("io.github.lively_linux.Lively", p.Id);
+        Assert.Equal("Lively Wallpaper", p.Title);
+        Assert.Equal("Active", p.Status);
+        Assert.Equal("io.github.lively_linux.Lively", p.IconName);
+        Assert.Equal(tmp.Combine("icons"), p.IconThemePath);
+        Assert.Equal("/MenuBar", p.Menu.ToString());
+        Assert.False(p.ItemIsMenu);
+        Assert.Empty(p.IconPixmap);
+        Assert.Equal(("Lively Wallpaper", "Wallpapers playing"), (p.ToolTip.Item3, p.ToolTip.Item4));
+    }
+
+    [DBusFact]
+    public async Task Menu_LayoutOverTheBus()
+    {
+        await StartWatcherAsync();
+        await StartTrayAsync();
+        var menu = Menu(tray.ItemName!);
+
+        var (revision, (id, properties, children)) = await menu.GetLayoutAsync(0, -1, []);
+
+        Assert.Equal(TrayMenuHandler.LayoutRevision, revision);
+        Assert.Equal(0, id);
+        Assert.Equal("submenu", properties["children-display"].GetString());
+        var nodes = children.Select(TrayMenuTests.Node).ToList();
+        Assert.Equal([1, 2, 3, 4, 5], nodes.Select(n => n.Id));
+        Assert.Equal(["Open Lively", "Pause wallpapers", "Close all wallpapers", null, "Quit"], nodes.Select(n => TrayMenuTests.Label(n.Properties)));
+        Assert.Equal("separator", nodes[3].Properties["type"].GetString());
+        // No wallpaper runs.
+        Assert.False(nodes[2].Properties["enabled"].GetBool());
+        Assert.Equal(3u, await menu.GetVersionAsync());
+
+        var (_, (_, _, labelsOnly)) = await menu.GetLayoutAsync(0, 1, ["label"]);
+        Assert.All(labelsOnly.Select(TrayMenuTests.Node), n => Assert.DoesNotContain("enabled", n.Properties.Keys));
+    }
+
+    [DBusFact]
+    public async Task WatcherStartingLater_GetsTheItem()
+    {
+        await StartTrayAsync();
+        Assert.True(tray.IsShown);
+
+        var watcher = await StartWatcherAsync();
+
+        await Wait.UntilAsync(() => watcher.Items.Length == 1, "registration with the new watcher");
+        Assert.Equal(tray.ItemName, Assert.Single(watcher.Registrations).Service);
+    }
+
+    [DBusFact]
+    public async Task NewWatcherOwner_RegistersAgain()
+    {
+        var first = await StartWatcherAsync();
+        await StartTrayAsync();
+        Assert.Single(first.Registrations);
+
+        // plasmashell or kded restarted: the name goes and comes back on another connection.
+        await first.ReleaseAsync();
+        var second = await StartWatcherAsync();
+
+        await Wait.UntilAsync(() => second.Items.Length == 1, "registration with the restarted watcher");
+        Assert.Equal((daemon.UniqueName, tray.ItemName!), Assert.Single(second.Registrations));
+        Assert.Single(first.Registrations);
+    }
+
+    [DBusFact]
+    public async Task Setting_HidesAndShowsTheItem()
+    {
+        var watcher = await StartWatcherAsync();
+        await StartTrayAsync();
+        var shownAs = tray.ItemName!;
+
+        settings.Replace(new SettingsModel { ShowTrayIcon = false });
+
+        await Wait.UntilAsync(() => !tray.IsShown, "hidden");
+        Assert.False(await HasOwnerAsync(shownAs));
+        // The watcher drops the item once its name has no owner, which is all a tray goes by.
+        await Wait.UntilAsync(() => watcher.Items.Length == 0, "the watcher dropping the item");
+        await Assert.ThrowsAnyAsync<DBusErrorReplyException>(() => Item(daemon.UniqueName!).GetIdAsync());
+
+        settings.Replace(new SettingsModel { ShowTrayIcon = true });
+
+        await Wait.UntilAsync(() => watcher.Items.Length == 1, "shown again");
+        var again = tray.ItemName!;
+        Assert.NotEqual(shownAs, again);
+        Assert.Equal([shownAs, again], watcher.Registrations.Select(r => r.Service));
+        Assert.Equal("Lively Wallpaper", await Item(again).GetTitleAsync());
+    }
+
+    [DBusFact]
+    public async Task HiddenAtStart_RegistersNothing_UntilTheSettingIsOn()
+    {
+        var watcher = await StartWatcherAsync();
+
+        await StartTrayAsync(showTrayIcon: false);
+
+        Assert.False(tray.IsShown);
+        Assert.Null(tray.ItemName);
+        Assert.Empty(watcher.Registrations);
+
+        settings.Replace(new SettingsModel { ShowTrayIcon = true });
+        await Wait.UntilAsync(() => watcher.Items.Length == 1, "shown once the setting is on");
+    }
+
+    [DBusFact]
+    public async Task PausedChanged_RelabelsThePauseEntryAndTheToolTip()
+    {
+        await StartWatcherAsync();
+        await StartTrayAsync();
+        var menu = Menu(tray.ItemName!);
+        var item = Item(tray.ItemName!);
+        var updates = new ConcurrentQueue<(int Id, Dictionary<string, VariantValue> Properties)>();
+        var toolTips = 0;
+        using var a = await menu.WatchItemsPropertiesUpdatedAsync(u =>
+        {
+            foreach (var p in u.UpdatedProps)
+            {
+                updates.Enqueue(p);
+            }
+        }, emitOnCapturedContext: false);
+        using var b = await item.WatchNewToolTipAsync(() => Interlocked.Increment(ref toolTips), emitOnCapturedContext: false);
+
+        wallpapers.SetPaused(true);
+
+        await Wait.UntilAsync(() => !updates.IsEmpty && Volatile.Read(ref toolTips) == 1, "ItemsPropertiesUpdated and NewToolTip");
+        var (id, properties) = Assert.Single(updates);
+        Assert.Equal(TrayMenu.PauseId, id);
+        Assert.Equal("Resume wallpapers", TrayMenuTests.Label(properties));
+        Assert.Equal("Resume wallpapers", (await menu.GetPropertyAsync(TrayMenu.PauseId, "label")).GetString());
+        Assert.Equal("Wallpapers paused", (await item.GetToolTipAsync()).Item4);
+
+        wallpapers.SetPaused(false);
+
+        await Wait.UntilAsync(() => updates.Count == 2, "ItemsPropertiesUpdated after resuming");
+        Assert.Equal("Pause wallpapers", TrayMenuTests.Label(updates.Last().Properties));
+    }
+
+    [DBusFact]
+    public async Task WallpaperChanged_EnablesCloseAll()
+    {
+        await StartWatcherAsync();
+        await StartTrayAsync();
+        var menu = Menu(tray.ItemName!);
+        var updates = new ConcurrentQueue<int>();
+        using var _ = await menu.WatchItemsPropertiesUpdatedAsync(u =>
+        {
+            foreach (var p in u.UpdatedProps)
+            {
+                updates.Enqueue(p.Item1);
+            }
+        }, emitOnCapturedContext: false);
+
+        wallpapers.Run("DP-1");
+
+        await Wait.UntilAsync(() => updates.Contains(TrayMenu.CloseAllId), "Close all enabled");
+        Assert.True((await menu.GetPropertyAsync(TrayMenu.CloseAllId, "enabled")).GetBool());
+        Assert.DoesNotContain(TrayMenu.PauseId, updates);
+    }
+
+    [DBusFact]
+    public async Task MenuClicks_OverTheBus_PauseCloseAllAndQuit()
+    {
+        await StartWatcherAsync();
+        await StartTrayAsync();
+        wallpapers.Run("DP-1");
+        var menu = Menu(tray.ItemName!);
+
+        await menu.EventAsync(TrayMenu.PauseId, "clicked", VariantValue.Int32(0), 0);
+        await Wait.UntilAsync(() => wallpapers.IsPaused, "paused from the menu");
+        await menu.EventAsync(TrayMenu.CloseAllId, "clicked", VariantValue.Int32(0), 0);
+        await Wait.UntilAsync(() => wallpapers.CloseAllCalls == 1, "closed from the menu");
+        await menu.EventAsync(TrayMenu.QuitId, "clicked", VariantValue.Int32(0), 0);
+        await Wait.UntilAsync(() => Volatile.Read(ref quitCalls) == 1, "quit from the menu");
+
+        Assert.Equal([true], wallpapers.SetPausedCalls);
+        Assert.Empty(wallpapers.Wallpapers);
+    }
+
+    [DBusFact]
+    public async Task Activate_OpensTheUi_WithTheTokenOnce()
+    {
+        await StartWatcherAsync();
+        await StartTrayAsync();
+        var item = Item(tray.ItemName!);
+
+        await item.ProvideXdgActivationTokenAsync("token-1");
+        await item.ActivateAsync(10, 20);
+        await Wait.UntilAsync(() => ui.Opened.Count == 1, "Activate");
+        await Menu(tray.ItemName!).EventAsync(TrayMenu.OpenId, "clicked", VariantValue.Int32(0), 0);
+        await Wait.UntilAsync(() => ui.Opened.Count == 2, "Open Lively");
+
+        Assert.Equal(["token-1", null], ui.Opened);
+    }
+
+    [DBusFact]
+    public async Task Dispose_ReleasesTheNameAndTheObjects()
+    {
+        var watcher = await StartWatcherAsync();
+        await StartTrayAsync();
+        var name = tray.ItemName!;
+
+        await tray.DisposeAsync();
+
+        Assert.False(await HasOwnerAsync(name));
+        await Wait.UntilAsync(() => watcher.Items.Length == 0, "the watcher dropping the item");
+        await Assert.ThrowsAnyAsync<DBusErrorReplyException>(() => Menu(daemon.UniqueName!).GetVersionAsync());
+    }
+}
