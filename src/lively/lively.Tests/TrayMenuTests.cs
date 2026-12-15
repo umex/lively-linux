@@ -178,11 +178,16 @@ public sealed class TrayMenuTests : IDisposable
     }
 
     [Fact]
-    public async Task Handler_ClickedQuit_QuitsAfterTheReply()
+    public async Task Handler_ClickedQuit_ReturnsWithoutWaitingForTheQuit()
     {
-        await handler.EventAsync(TrayMenu.QuitId, "clicked", VariantValue.Int32(0), 0);
+        // A quit that does not finish: run inside the call, it would hold the reply back.
+        using var quitGate = new ManualResetEventSlim(false);
+        actions.QuitGate = quitGate;
+
+        await handler.EventAsync(TrayMenu.QuitId, "clicked", VariantValue.Int32(0), 0).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
 
         await Wait.UntilAsync(() => actions.Calls.Contains("quit"), "quit");
+        quitGate.Set();
         Assert.Equal(["quit"], actions.Calls);
     }
 

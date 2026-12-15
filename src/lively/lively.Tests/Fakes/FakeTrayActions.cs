@@ -19,6 +19,9 @@ internal sealed class FakeTrayActions : ITrayActions
     /// <summary>The token each <see cref="OpenUiAsync"/> found (and took), in call order.</summary>
     public ConcurrentQueue<string?> OpenedWithToken { get; } = new();
 
+    /// <summary>When set, <see cref="Quit"/> blocks until it is set, as a shutdown that takes a while.</summary>
+    public ManualResetEventSlim? QuitGate { get; set; }
+
     public void ProvideActivationToken(string token)
     {
         Thread.Sleep(TokenDelay);
@@ -45,5 +48,9 @@ internal sealed class FakeTrayActions : ITrayActions
         return Task.CompletedTask;
     }
 
-    public void Quit() => Calls.Enqueue("quit");
+    public void Quit()
+    {
+        Calls.Enqueue("quit");
+        QuitGate?.Wait();
+    }
 }
