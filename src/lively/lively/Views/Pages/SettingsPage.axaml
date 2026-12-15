@@ -40,7 +40,7 @@
           <StackPanel Spacing="2">
             <TextBlock Text="Show tray icon"/>
             <TextBlock Classes="description"
-                       Text="Show lively-daemon's icon in the system tray. The tray icon is not there yet; the choice is kept for it."/>
+                       Text="Show lively-daemon's icon in the system tray. Click it to open Lively; its menu pauses or resumes the wallpapers, closes them all or quits lively-daemon."/>
           </StackPanel>
           <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding ShowTrayIcon}"/>
         </Grid>
