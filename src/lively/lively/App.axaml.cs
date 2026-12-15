@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
@@ -45,6 +46,7 @@ namespace lively
             if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             {
                 desktop.MainWindow = Services.GetRequiredService<MainWindow>();
+                PassStartupToken(desktop.MainWindow);
                 if (connection != null)
                 {
                     // Created here, on the UI thread, so Activate and Open run on Avalonia's dispatcher.
@@ -59,6 +61,26 @@ namespace lively
 
             base.OnFrameworkInitializationCompleted();
             _ = InitializeCoreAsync(connection, startupFiles);
+        }
+
+        /// <summary>
+        /// The activation token this process was started with (by the tray, a launcher or a terminal) goes to the first
+        /// window: its startup id before it is mapped, and the end of the startup sequence once it is open.
+        /// </summary>
+        private static void PassStartupToken(Window window)
+        {
+            if (X11StartupNotification.TakeTokenFromEnvironment() is not { } token)
+            {
+                return;
+            }
+            X11StartupNotification.SetStartupId(window, token);
+            window.Opened += OnOpened;
+
+            void OnOpened(object? sender, EventArgs e)
+            {
+                window.Opened -= OnOpened;
+                X11StartupNotification.Complete(window, token);
+            }
         }
 
         private static IServiceProvider ConfigureServices(DBusConnection? connection)
