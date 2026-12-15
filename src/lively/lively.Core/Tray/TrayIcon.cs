@@ -116,8 +116,9 @@ namespace lively.Core.Tray
                 Logger.Info($"No {watcherName} on the bus: the tray icon registers once a system tray starts.");
             }
 
-            wanted = settings.Settings.ShowTrayIcon;
+            // Subscribed first: a change made meanwhile is then either read here or queued by the handler.
             settings.SettingsChanged += OnSettingsChanged;
+            wanted = settings.Settings.ShowTrayIcon;
             wallpapers.PausedChanged += OnPausedChanged;
             wallpapers.WallpaperChanged += OnWallpaperChanged;
             await ReconcileAsync().ConfigureAwait(false);
