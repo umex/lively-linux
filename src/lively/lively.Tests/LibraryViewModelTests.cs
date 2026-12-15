@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using lively.Ipc;
 using lively.Models;
 using lively.Services;
@@ -496,6 +497,48 @@ public sealed class LibraryViewModelTests : IDisposable
         core.SetSettingsGate.SetResult();
         await vm.VolumeWriteTask;
 
+        Assert.Equal([30], values);
+        Assert.Equal(30, core.Settings.WallpaperVolume);
+    }
+
+    [Fact]
+    public async Task WallpaperVolume_WithTheRealEchoWindow_IsNotMovedByALateEcho()
+    {
+        // Posts run when the test drains them, as on the UI thread; the daemon signals every write.
+        var queued = new ConcurrentQueue<Action>();
+        void Drain()
+        {
+            while (queued.TryDequeue(out var action))
+            {
+                action();
+            }
+        }
+        core.SignalSetSettings = true;
+        var vm = new LibraryViewModel(core, [tmp.Path], queued.Enqueue, TimeSpan.Zero, settings: new SettingsStore(core, queued.Enqueue));
+        await vm.InitializeAsync();
+        Drain();
+        var values = new List<int>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(LibraryViewModel.WallpaperVolume))
+            {
+                values.Add(vm.WallpaperVolume);
+            }
+        };
+        var getCalls = core.GetSettingsCalls;
+
+        vm.WallpaperVolume = 30;
+        await vm.VolumeWriteTask;
+        // This write's echo, then a late echo of an older write, reach the UI thread after the reply.
+        core.RaiseSettingsChanged(new SettingsModel { WallpaperVolume = 10 });
+        Drain();
+        Assert.Equal([30], values);
+
+        await Wait.UntilAsync(() =>
+        {
+            Drain();
+            return core.GetSettingsCalls > getCalls + 1;
+        }, "a read at the end of the echo window");
         Assert.Equal([30], values);
         Assert.Equal(30, core.Settings.WallpaperVolume);
     }
