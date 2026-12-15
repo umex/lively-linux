@@ -343,8 +343,9 @@ public sealed class LibraryViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task WallpaperVolume_ClientError_GoesToStatusMessage()
+    public async Task WallpaperVolume_ClientError_GoesToStatusMessageAndTheSliderBack()
     {
+        core.Settings.WallpaperVolume = 20;
         var vm = await CreateConnectedAsync(TimeSpan.Zero);
         core.CallError = new DBusErrorReplyException(CoreErrors.Failed, "daemon is shutting down");
 
@@ -352,7 +353,29 @@ public sealed class LibraryViewModelTests : IDisposable
         await vm.VolumeWriteTask;
 
         Assert.Equal("Could not change the volume: daemon is shutting down", vm.StatusMessage);
-        Assert.Equal(30, vm.WallpaperVolume);
+        Assert.Equal(20, vm.WallpaperVolume);
+        Assert.Equal(20, core.Settings.WallpaperVolume);
+    }
+
+    [Fact]
+    public async Task WallpaperVolume_FailedWrite_DoesNotUndoANewerChange()
+    {
+        core.Settings.WallpaperVolume = 20;
+        var vm = await CreateConnectedAsync(TimeSpan.Zero);
+        core.SetSettingsGate = new TaskCompletionSource();
+        core.CallError = new DBusErrorReplyException(CoreErrors.Failed, "busy");
+
+        vm.WallpaperVolume = 30; // fails once the gate opens
+        var failing = vm.VolumeWriteTask;
+        vm.WallpaperVolume = 40; // waits behind it, and will succeed
+        core.CallError = null;
+        core.SetSettingsGate.SetResult();
+        await failing;
+
+        Assert.Equal(40, vm.WallpaperVolume);
+        await vm.VolumeWriteTask;
+        Assert.Equal(40, core.Settings.WallpaperVolume);
+        Assert.Equal(40, vm.WallpaperVolume);
     }
 
     /// <summary>Connected, with a settings store that applies signals at once (no echo window).</summary>
