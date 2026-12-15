@@ -229,6 +229,10 @@ public sealed class TrayMenuTests : IDisposable
         Assert.Equal(["label"], group[0].Item2.Keys);
         Assert.Equal(["type"], group[1].Item2.Keys);
 
+        var all = await handler.GetGroupPropertiesAsync([], ["label"]);
+        Assert.Equal([0, 1, 2, 3, 4, 5], all.Select(g => g.Item1));
+        Assert.Equal("Quit", all[5].Item2["label"].GetString());
+
         Assert.Equal(3u, handler.Version);
         Assert.Equal("ltr", handler.TextDirection);
         Assert.Equal("normal", handler.Status);
