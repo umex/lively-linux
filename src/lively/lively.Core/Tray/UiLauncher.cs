@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using lively.Common;
 using lively.Core.Wallpapers;
 using lively.Ipc;
@@ -35,7 +34,8 @@ namespace lively.Core.Tray
         private readonly Action<PlayerLaunchInfo, string?> start;
 
         public UiLauncher()
-            : this(Constants.DBus.UiBusName, Constants.DBus.UiObjectPath, () => PlayerExecutableResolver.Resolve(ExecutableName, []), Start)
+            : this(Constants.DBus.UiBusName, Constants.DBus.UiObjectPath, () => PlayerExecutableResolver.Resolve(ExecutableName, []),
+                (launch, token) => _ = UiProcessStarter.Default().StartAsync(launch, token))
         {
         }
 
@@ -89,59 +89,6 @@ namespace lively.Core.Tray
                 return;
             }
             start(launch, string.IsNullOrEmpty(activationToken) ? null : activationToken);
-        }
-
-        /// <summary>
-        /// Starts the UI with the token as <c>XDG_ACTIVATION_TOKEN</c> (the daemon's own token and startup id are not
-        /// passed on). When lively-daemon runs as a systemd unit (D-Bus activation, autostart), the UI goes into its own
-        /// scope through <c>systemd-run --user --scope</c>: systemd stops every process of the daemon's unit when the
-        /// daemon exits, and the UI must outlive a Quit.
-        /// </summary>
-        private static void Start(PlayerLaunchInfo launch, string? activationToken)
-        {
-            var systemdRun = string.IsNullOrEmpty(Environment.GetEnvironmentVariable("INVOCATION_ID")) ? null : FindOnPath("systemd-run");
-            ProcessStartInfo psi;
-            if (systemdRun != null)
-            {
-                psi = new ProcessStartInfo(systemdRun);
-                psi.ArgumentList.Add("--user");
-                psi.ArgumentList.Add("--scope");
-                psi.ArgumentList.Add("--quiet");
-                psi.ArgumentList.Add($"--unit=app-{Constants.DBus.UiBusName}-{Guid.NewGuid():N}");
-                psi.ArgumentList.Add("--");
-                psi.ArgumentList.Add(launch.FileName);
-            }
-            else
-            {
-                psi = new ProcessStartInfo(launch.FileName);
-            }
-            foreach (var arg in launch.Arguments)
-            {
-                psi.ArgumentList.Add(arg);
-            }
-            // No stream redirection: the UI logs to its own file and must not die from a closed pipe.
-            psi.UseShellExecute = false;
-            psi.Environment.Remove("XDG_ACTIVATION_TOKEN");
-            psi.Environment.Remove("DESKTOP_STARTUP_ID");
-            if (activationToken != null)
-            {
-                psi.Environment["XDG_ACTIVATION_TOKEN"] = activationToken;
-            }
-            Logger.Info($"Starting the UI: {launch}{(systemdRun != null ? " (in its own systemd scope)" : string.Empty)}");
-            using var process = Process.Start(psi);
-        }
-
-        private static string? FindOnPath(string name)
-        {
-            var path = Environment.GetEnvironmentVariable("PATH");
-            if (string.IsNullOrEmpty(path))
-            {
-                return null;
-            }
-            return path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-                .Where(Path.IsPathRooted)
-                .Select(dir => Path.Combine(dir, name))
-                .FirstOrDefault(File.Exists);
         }
     }
 }
