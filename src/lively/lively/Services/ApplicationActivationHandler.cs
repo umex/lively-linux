@@ -34,7 +34,7 @@ namespace lively.Services
         public ValueTask ActivateAsync(Dictionary<string, VariantValue> platformData)
         {
             Logger.Info("Activated by another instance.");
-            ShowWindow();
+            ShowWindow(platformData);
             return ValueTask.CompletedTask;
         }
 
@@ -43,7 +43,7 @@ namespace lively.Services
             var paths = FileUris.FromUris(uris);
             // Web addresses are not logged: they may hold a password, which the core refuses.
             Logger.Info($"Open requested: {string.Join(", ", paths.Where(p => !FileUris.IsWebAddress(p)))} ({uris.Length} URI(s)).");
-            ShowWindow();
+            ShowWindow(platformData);
             if (paths.Count > 0)
             {
                 // Not awaited: the reply goes out at once, an import can take longer than the caller waits.
@@ -67,11 +67,15 @@ namespace lively.Services
         public ValueTask ActivateActionAsync(string actionName, VariantValue[] parameter, Dictionary<string, VariantValue> platformData)
         {
             Logger.Info($"Action \"{actionName}\" requested (no actions yet).");
-            ShowWindow();
+            ShowWindow(platformData);
             return ValueTask.CompletedTask;
         }
 
-        private void ShowWindow()
+        /// <summary>
+        /// Shows and activates the main window, first handing the caller's activation token to the window manager
+        /// (<see cref="X11StartupNotification"/>) so that it may raise the window.
+        /// </summary>
+        private void ShowWindow(Dictionary<string, VariantValue> platformData)
         {
             var window = getWindow();
             if (window == null)
@@ -82,6 +86,10 @@ namespace lively.Services
             if (window.WindowState == WindowState.Minimized)
             {
                 window.WindowState = WindowState.Normal;
+            }
+            if (X11StartupNotification.TokenFrom(platformData) is { } token)
+            {
+                X11StartupNotification.Complete(window, token);
             }
             window.Activate();
         }
