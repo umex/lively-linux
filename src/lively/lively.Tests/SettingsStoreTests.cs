@@ -163,6 +163,54 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
+    public async Task SameJsonAgainAfterTheEcho_IsAnotherWriteAndIsReadAgain()
+    {
+        var store = CreateStore();
+        await store.LoadAsync();
+        core.SetSettingsGate = new TaskCompletionSource();
+        var update = store.UpdateAsync(SetVolume(40));
+        var getCalls = core.GetSettingsCalls;
+
+        core.RaiseSettingsChanged(new SettingsModel { WallpaperVolume = 40 }); // the echo
+        core.RaiseSettingsChanged(new SettingsModel { WallpaperVolume = 40 }); // another client wrote the same
+        core.SetSettingsGate.SetResult();
+        await update;
+
+        Assert.Equal(getCalls + 1, core.GetSettingsCalls);
+    }
+
+    [Fact]
+    public async Task SignalWithTheJsonOfAFailedWrite_IsNotTakenForItsEcho()
+    {
+        var queued = new ConcurrentQueue<Action>();
+        void Drain()
+        {
+            while (queued.TryDequeue(out var action))
+            {
+                action();
+            }
+        }
+        var store = CreateStore(TimeSpan.FromMilliseconds(300), queued.Enqueue);
+        await store.LoadAsync();
+        core.CallError = new DBusErrorReplyException(CoreErrors.Failed, "daemon is shutting down");
+        await Assert.ThrowsAsync<DBusErrorReplyException>(() => store.UpdateAsync(SetVolume(40)));
+        core.CallError = null;
+        var getCalls = core.GetSettingsCalls;
+
+        // Within the window after the failed write: another client wrote what the failed write had.
+        core.Settings = new SettingsModel { WallpaperVolume = 40 };
+        core.RaiseSettingsChanged(core.Settings);
+        Drain();
+
+        await Wait.UntilAsync(() =>
+        {
+            Drain();
+            return core.GetSettingsCalls > getCalls;
+        }, "a read at the end of the echo window");
+        Assert.Equal(40, store.Current!.WallpaperVolume);
+    }
+
+    [Fact]
     public async Task OtherSignal_DuringAWrite_IsNotAppliedButReadAfterIt()
     {
         var store = CreateStore();
