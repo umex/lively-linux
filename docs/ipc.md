@@ -162,7 +162,9 @@ Rules:
 | `AnimatedPreviews` | `true` | Library tiles play their animated preview while the pointer is over them. |
 | `ShowTrayIcon` | `true` | `lively-daemon` shows a tray icon (not built yet). |
 
-`SetSettings` replaces the whole object; missing properties get their defaults. The same holds for
+`SetSettings` replaces the whole object; missing properties get their defaults, so a client that
+changes one setting sends back what `GetSettings` returned with that one changed
+([example](#examples-with-busctl)). The same holds for
 a `Settings.json` written by an older version: `AnimatedPreviews` and `ShowTrayIcon` are then
 `true` (the defaults are set in `SettingsModel`'s initializers, and Newtonsoft.Json only sets the
 properties the file has).
@@ -328,8 +330,11 @@ busctl --user call $D CloseWallpaper s DP-1
 busctl --user call $D SetWallpaper ss ~/.local/share/lively-wallpaper/library/wallpapers/aurora span   # all displays, web only
 busctl --user call $D CloseWallpaper s span
 busctl --user call $D GetSettings
-busctl --user call $D SetSettings s '{"Language":"de-DE"}'
-busctl --user call $D SetSettings s '{"Startup":true,"WallpaperVolume":0}'   # autostart at login, muted
+# SetSettings replaces every setting: the ones left out get their defaults (volume 0, previews and tray icon on)
+busctl --user call $D SetSettings s '{"Startup":true,"WallpaperVolume":0}'   # autostart at login, muted, the rest default
+# change one setting and keep the others (needs jq)
+S=$(busctl --user --json=short call $D GetSettings | jq -c '.data[0] | fromjson | .Language = "de-DE"')
+busctl --user call $D SetSettings s "$S"
 busctl --user monitor --match "type='signal',sender='io.github.lively_linux.Daemon',member='SettingsChanged'"
 #   … Member=SettingsChanged
 #   STRING "{"AppVersion":"1.0.0.0","Language":"en-US","Startup":true,"IsFirstRun":false,"WallpaperVolume":0,"AnimatedPreviews":true,"ShowTrayIcon":true}";

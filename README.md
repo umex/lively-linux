@@ -183,8 +183,16 @@ Interfaces, error names, `busctl` examples, start-up and the player protocol are
     Options: `--no-restore` (do not start the saved layout), <br>
     `--displays "DP-1:1920x1080@0,0;HDMI-A-1:2560x1440@1920,0"` (fake displays, dummy player only). <br>
     Stop it with `Ctrl+C`, `SIGTERM` or `busctl --user call io.github.lively_linux.Daemon /io/github/lively_linux/Core io.github.lively_linux.Core1 Quit`. <br>
-    Restore at login with **Start at login** on the Settings tab, or with `busctl --user call io.github.lively_linux.Daemon /io/github/lively_linux/Core io.github.lively_linux.Core1 SetSettings s '{"Startup":true}'` <br>
-    (this replaces every setting; missing ones get their defaults).
+    Restore at login with **Start at login** on the Settings tab, or with `busctl`. <br>
+    `SetSettings` replaces **every** setting: the ones the JSON leaves out get their defaults <br>
+    (the volume goes back to 0, animated previews and the tray icon back on). <br>
+    So read the settings first and send them back with the one change (needs `jq`):
+
+    ```shell
+    D="io.github.lively_linux.Daemon /io/github/lively_linux/Core io.github.lively_linux.Core1"
+    S=$(busctl --user --json=short call $D GetSettings | jq -c '.data[0] | fromjson | .Startup = true')
+    busctl --user call $D SetSettings s "$S"
+    ```
 
 7. Run the tests with:
 
