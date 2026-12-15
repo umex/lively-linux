@@ -620,8 +620,16 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#tray-icon)):
   showing with the setting, the pause label and tooltip, Close all enabled, clicks, Activate with
   the token), Open Lively (UI running with and without a token, not running, no executable) and the
   installed icon.
-- Left for later: no `IconPixmap` (it would need a PNG decoder in the daemon); the UI ignores the
-  activation token that `Activate` passes, so on Wayland KWin may not raise its window; a daemon
+- Review fixes: the item's calls run one at a time in order, so `Activate` finds the token
+  Plasma sends just before it; the first show runs in the background, so a slow tray does not delay
+  the daemon's start; a setting changed during start is not lost; hiding always removes the
+  objects, also when releasing the name fails; a `systemd-run` that fails at once is logged and the
+  UI started directly, a missing one is warned about, and the UI no longer inherits the daemon's
+  unit variables; `GetGroupProperties` with no ids returns every item. The UI hands the activation
+  token of `Activate`/`Open`, and the one it was started with, to the X11 window manager
+  (`_NET_STARTUP_ID` and the startup-notification `remove` message) before it raises its window.
+- Left for later: no `IconPixmap` (it would need a PNG decoder in the daemon); whether KWin raises
+  the UI's XWayland window with an XDG activation token passed this way is not verified; a daemon
   without the UI next to it (run from `lively.Daemon/bin`) cannot start the UI and logs why.
 
 ### Phase 6 — Performance rules
