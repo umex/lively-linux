@@ -44,6 +44,12 @@ namespace lively
         /// <summary>True while the core's settings are known and lively-daemon runs; the controls are disabled otherwise.</summary>
         public bool IsCoreAvailable => settings.IsAvailable;
 
+        /// <summary>
+        /// True when the volume slider can write: the library writes the volume only while it has the core
+        /// (<see cref="LibraryViewModel.IsCoreAvailable"/>), which can lag behind the settings after a failed start.
+        /// </summary>
+        public bool IsVolumeAvailable => settings.IsAvailable && library.IsCoreAvailable;
+
         private string? _statusMessage;
         /// <summary>Why the settings cannot be changed, or why the last change failed; null when there is nothing to say.</summary>
         public string? StatusMessage
@@ -154,6 +160,7 @@ namespace lively
         private void OnAvailableChanged()
         {
             OnPropertyChanged(nameof(IsCoreAvailable));
+            OnPropertyChanged(nameof(IsVolumeAvailable));
             UpdateStatus();
         }
 
@@ -169,6 +176,10 @@ namespace lively
             if (e.PropertyName == nameof(LibraryViewModel.WallpaperVolume))
             {
                 OnPropertyChanged(nameof(WallpaperVolume));
+            }
+            else if (e.PropertyName == nameof(LibraryViewModel.IsCoreAvailable))
+            {
+                OnPropertyChanged(nameof(IsVolumeAvailable));
             }
         }
 
