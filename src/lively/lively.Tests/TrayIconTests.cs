@@ -186,7 +186,7 @@ public sealed class TrayIconTests : IAsyncLifetime
         await StartTrayAsync();
         Assert.Single(first.Registrations);
 
-        // plasmashell or kded restarted: the name goes and comes back on another connection.
+        // kded6 (the watcher's home in Plasma 6) restarted: the name goes and comes back on another connection.
         await first.ReleaseAsync();
         var second = await StartWatcherAsync();
 

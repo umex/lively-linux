@@ -603,7 +603,8 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#tray-icon)):
   `org.kde.StatusNotifierWatcher`; hiding releases the name and removes the objects, because a
   watcher only drops an item whose bus name lost its owner, and the daemon keeps its connection
   and `io.github.lively_linux.Daemon`. The watcher's name is followed and the item registers again
-  with every new owner; without a watcher the daemon logs it once and waits.
+  with every new owner (in Plasma 6 the watcher is a kded6 module, so after a kded6 restart; a
+  plasmashell restart does not change it); without a watcher the daemon logs it once and waits.
 - Open Lively: `org.freedesktop.Application.Activate` (with the activation token) when the UI owns
   its bus name (checked with `NameHasOwner`), else the `lively` next to `lively-daemon` is started
   with the token as `XDG_ACTIVATION_TOKEN`; a daemon that runs as a systemd unit starts it in a

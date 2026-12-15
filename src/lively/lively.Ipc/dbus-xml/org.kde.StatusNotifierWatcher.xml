@@ -3,7 +3,7 @@
 <node>
   <!--
     https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/StatusNotifierWatcher/, owned as
-    org.kde.StatusNotifierWatcher at /StatusNotifierWatcher (by kded in Plasma). lively-daemon only registers its
+    org.kde.StatusNotifierWatcher at /StatusNotifierWatcher (by a kded6 module in Plasma 6). lively-daemon only registers its
     item; the tests serve a fake watcher from this file.
   -->
   <interface name="org.kde.StatusNotifierWatcher">
