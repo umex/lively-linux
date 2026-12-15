@@ -154,7 +154,7 @@ Rules:
 
 | Property | Default | Meaning |
 | --- | --- | --- |
-| `AppVersion` | the daemon's version | Version that wrote the file. |
+| `AppVersion` | the `lively.Models` assembly version | Version of the settings model that wrote the file. |
 | `Language` | the daemon's culture, e.g. `en-US` | Not used yet (no localization). |
 | `Startup` | `false` | Start `lively-daemon` at login ([Start-up](#start-up)). |
 | `IsFirstRun` | `true` in a new file | Not used yet. |
@@ -169,6 +169,10 @@ a `Settings.json` written by an older version: `AnimatedPreviews` and `ShowTrayI
 `true` (the defaults are set in `SettingsModel`'s initializers, and Newtonsoft.Json only sets the
 properties the file has).
 
+After an update, restart a `lively-daemon` that was already running (`Quit`, then start Lively or
+the daemon again). The old daemon does not know the new properties: it drops them from every
+`SetSettings` and from `Settings.json`, and its `GetSettings` does not return them.
+
 `WallpaperVolume` is 0 (muted) by default, so wallpapers start without sound. The UI's Library page
 has a **Mute**/**Unmute** button and a 0-100 slider for it, and the Settings page has the same
 value on a slider of its own. A change is written 300 ms after the last slider move, or at once for
@@ -179,11 +183,14 @@ The UI keeps one copy of the settings for all its pages. Every write is `GetSett
 `SetSettings` of the same object with the one setting changed, one write at a time, so the pages
 do not undo each other's changes; a change another client makes between the two calls is lost
 (the bus has no compare-and-set). The UI follows `SettingsChanged`, so a change made with `busctl`
-or another client shows on both pages at once. It does not apply a signal while it is writing,
-or within 250 ms after: a signal that is not the echo of its own last write makes it call
-`GetSettings` again once that time is over. A slider that waits for its 300 ms keeps the user's
-value. When `lively-daemon` loses its bus name the Settings page is disabled; when the name has an
-owner again (a restarted daemon) the UI reads the settings again.
+or another client shows on both pages, usually within a moment and at most about 250 ms plus one
+`GetSettings` call later. It does not apply a signal while it reads or writes, or within 250 ms
+after: the echo of its own last write (the first signal with that JSON) is dropped, and any other
+signal makes it call `GetSettings` again once that time is over. A slider that waits for its 300 ms
+keeps the user's value; after a failed write it goes back to the core's value. When
+`lively-daemon` loses its bus name the Library and Settings pages are disabled; when the name has
+an owner again (a restarted daemon) the UI reads the displays, the running wallpapers, the paused
+state and the settings again.
 
 ### Concurrency
 
