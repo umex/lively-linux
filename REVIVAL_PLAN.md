@@ -436,7 +436,7 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#span-mode)):
   span geometry divides by the integer scale, and a logical size in the model would suit fractional
   scales better.
 
-### Phase 5 — Library and app features
+### Phase 5 — Library and app features (done)
 
 Decided on 2026-12-14. Delivered as one pull request per part, each off `main`, in the order below.
 `videostream` wallpapers and localization are not part of Phase 5; they moved to [Later](#later) on
@@ -542,7 +542,7 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#settings-json)):
 
 - UI: a Settings tab between Library and About with **Start at login** (`Startup`; the daemon
   writes or removes its autostart entry), **Show tray icon** (`ShowTrayIcon`, new, on by default;
-  nothing uses it until 5.4), the wallpaper volume (bound to the library's `WallpaperVolume`, so it
+  used by the tray icon of 5.4), the wallpaper volume (bound to the library's `WallpaperVolume`, so it
   and the toolbar slider are one value with one 300 ms debounce) and **Animated previews**
   (`AnimatedPreviews`, new, on by default; `LibraryViewModel.AnimatedPreviews` follows it). Language
   stays hidden. The controls are disabled until the settings were read and while `lively-daemon`
@@ -581,13 +581,47 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#settings-json)):
   the two calls is lost; a daemon from before 5.3 that is still running drops the new settings
   until it is restarted.
 
-#### 5.4 Tray icon in the daemon (planned)
+#### 5.4 Tray icon in the daemon (done)
 
-- A `StatusNotifierItem` with a `com.canonical.dbusmenu` menu served on the daemon's connection,
-  registered with `org.kde.StatusNotifierWatcher` and again when the watcher restarts; shown only
-  while the tray setting is on.
-- Left click and **Open Lively** activate the UI, or start it when it is not running. Menu: Open
-  Lively, Pause/Resume, Close all wallpapers, Quit.
+Notes on what was built (details in [docs/ipc.md](docs/ipc.md#tray-icon)):
+
+- `lively.Core/Tray`: a StatusNotifierItem (`org.kde.StatusNotifierItem` at `/StatusNotifierItem`)
+  and its menu (`com.canonical.dbusmenu` at `/MenuBar`, version 3), served on the daemon's
+  connection by handlers generated from new interface XML in `lively.Ipc/dbus-xml` (the generator
+  handles dbusmenu's `(ia{sv}av)`: the nesting is inside the `av` variants). Item: category
+  `ApplicationStatus`, id `io.github.lively_linux.Lively`, title "Lively Wallpaper", status
+  `Active`, `IconName` `io.github.lively_linux.Lively`, a tooltip that says whether the wallpapers
+  play, are paused or none is set (`NewToolTip` on a change), `ItemIsMenu` false. Left click
+  (`Activate`) opens the UI; `ProvideXdgActivationToken` is kept for it; middle click, `ContextMenu`
+  and the wheel do nothing.
+- Menu: Open Lively (1), Pause wallpapers / Resume wallpapers (2), Close all wallpapers (3,
+  disabled while no wallpaper runs), a separator (4), Quit (5, as Core1 `Quit`). The ids are fixed;
+  on pause, resume and wallpaper changes the daemon sends `ItemsPropertiesUpdated` for the entries
+  that changed. Clicks reply at once and run the action on the thread pool.
+- Shown while `ShowTrayIcon` is true, following `SettingsChanged`. Showing takes a bus name of its
+  own (`org.kde.StatusNotifierItem-<pid>-<n>`, a new `<n>` each time) and registers it with
+  `org.kde.StatusNotifierWatcher`; hiding releases the name and removes the objects, because a
+  watcher only drops an item whose bus name lost its owner, and the daemon keeps its connection
+  and `io.github.lively_linux.Daemon`. The watcher's name is followed and the item registers again
+  with every new owner; without a watcher the daemon logs it once and waits.
+- Open Lively: `org.freedesktop.Application.Activate` (with the activation token) when the UI owns
+  its bus name (checked with `NameHasOwner`), else the `lively` next to `lively-daemon` is started
+  with the token as `XDG_ACTIVATION_TOKEN`; a daemon that runs as a systemd unit starts it in a
+  scope of its own (`systemd-run --user --scope`), so the UI outlives the daemon's unit.
+- Icon: `--install-user` also copies the PNG to `~/.local/share/icons/hicolor/256x256/apps`
+  (`--uninstall-user` removes it); the build ships it as `icons/hicolor/256x256/apps` next to the
+  daemon (and the UI), which `IconThemePath` names, so builds that are not installed show it too.
+  The Settings page's tray switch describes the icon.
+- Tests: the menu (ids, labels, types, enabled states, separator, `GetLayout` depth and property
+  filter, the entries that change), the menu handler's events (each click, other events, unknown
+  ids), the item and menu on the bus against a fake watcher that behaves like Plasma's (properties,
+  layout, registration with an own name, a watcher that starts later or is restarted, hiding and
+  showing with the setting, the pause label and tooltip, Close all enabled, clicks, Activate with
+  the token), Open Lively (UI running with and without a token, not running, no executable) and the
+  installed icon.
+- Left for later: no `IconPixmap` (it would need a PNG decoder in the daemon); the UI ignores the
+  activation token that `Activate` passes, so on Wayland KWin may not raise its window; a daemon
+  without the UI next to it (run from `lively.Daemon/bin`) cannot start the UI and logs why.
 
 ### Phase 6 — Performance rules
 

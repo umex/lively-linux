@@ -24,7 +24,7 @@ Video and web wallpapers play on **KDE Plasma (Wayland)** <br>
 through `lively-player-mpv` and `lively-player-web`. <br>
 Importing videos, HTML pages, website addresses and Lively `.zip` packages <br>
 (also by drag and drop), exporting and deleting wallpapers, <br>
-animated tile previews on hover, a settings page, <br>
+animated tile previews on hover, a settings page, a tray icon, <br>
 pause / resume and restoring the wallpapers at login work. <br>
 Lively web wallpapers with a `LivelyProperties.json` can be customised, <br>
 audio visualizers get audio data through PipeWire, <br>
@@ -64,7 +64,7 @@ Lively Linux is split into processes that talk over the D-Bus session bus:
   the library (import, export and delete) and the player processes. The session bus starts it on demand (D-Bus activation)
   once `lively-daemon --install-user` was run; without that the UI starts it. It keeps running
   when the UI is closed. It owns `io.github.lively_linux.Daemon` and serves
-  `io.github.lively_linux.Core1`.
+  `io.github.lively_linux.Core1`, and shows a tray icon (StatusNotifierItem) that opens the UI.
 
 - **Players** — one process per display, driven by the daemon with JSON lines on stdin/stdout
   (the message names of upstream Lively). `lively-player-mpv` plays videos and GIFs with libmpv

@@ -21,8 +21,8 @@ Lively Linux runs as three kinds of processes:
   see [Start-up](#start-up)), then talks to it over the session bus.
 - **lively-daemon** hosts `lively.Core`: displays, settings, the wallpaper layout, the import of
   videos, web pages, website addresses and Lively packages, the export and deletion of wallpapers,
-  the users' `LivelyProperties.json` values, the now-playing track of MPRIS players and the player
-  processes. It keeps running when the UI is
+  the users' `LivelyProperties.json` values, the now-playing track of MPRIS players, the player
+  processes and the [tray icon](#tray-icon). It keeps running when the UI is
   closed.
 - **Players** render one wallpaper on one display or, for a [span](#core1-methods-and-signals)
   wallpaper, one web page across all displays:
@@ -48,6 +48,9 @@ Lively Linux runs as three kinds of processes:
 | UI bus name | `io.github.lively_linux.Lively` |
 | UI object path | `/io/github/lively_linux/Lively` |
 | UI interface | `org.freedesktop.Application` ([XML](../src/lively/lively.Ipc/dbus-xml/org.freedesktop.Application.xml)) |
+| Tray icon bus name | `org.kde.StatusNotifierItem-<pid>-<n>`, while the icon is shown ([Tray icon](#tray-icon)) |
+| Tray icon object path | `/StatusNotifierItem`, `org.kde.StatusNotifierItem` ([XML](../src/lively/lively.Ipc/dbus-xml/org.kde.StatusNotifierItem.xml)) |
+| Tray menu object path | `/MenuBar`, `com.canonical.dbusmenu` ([XML](../src/lively/lively.Ipc/dbus-xml/com.canonical.dbusmenu.xml)) |
 | Error names | `io.github.lively_linux.Error.*` (below) |
 
 The C# side is generated from the XML files by `Tmds.DBus.Generator` (proxies in `lively.Ipc`,
@@ -160,7 +163,7 @@ Rules:
 | `IsFirstRun` | `true` in a new file | Not used yet. |
 | `WallpaperVolume` | `0` (muted) | Volume of every running wallpaper, 0-100. |
 | `AnimatedPreviews` | `true` | Library tiles play their animated preview while the pointer is over them. |
-| `ShowTrayIcon` | `true` | `lively-daemon` shows a tray icon (not built yet). |
+| `ShowTrayIcon` | `true` | `lively-daemon` shows its [tray icon](#tray-icon). |
 
 `SetSettings` replaces the whole object; missing properties get their defaults, so a client that
 changes one setting sends back what `GetSettings` returned with that one changed
@@ -291,12 +294,13 @@ absolute-path wallpaper; `xdg-open` on the folder when no file manager answers),
 | File | Purpose |
 | --- | --- |
 | `~/.local/share/dbus-1/services/io.github.lively_linux.Daemon.service` | D-Bus activation file: the session bus starts `lively-daemon` on demand. |
+| `~/.local/share/icons/hicolor/256x256/apps/io.github.lively_linux.Lively.png` | The icon in the user's icon theme, which the tray icon names. |
 | `~/.local/share/applications/io.github.lively_linux.Lively.desktop` | Application launcher for the UI (`Exec=… %U`, video MIME types, icon from the build's `data/` folder). Only written when `lively` is in the same folder as the daemon. |
 
 When the `Startup` setting is true it also rewrites the autostart entry (below) for this build.
 It then asks the bus to reload its configuration, so activation works at once. `$XDG_DATA_HOME`
 and `$XDG_CONFIG_HOME` replace `~/.local/share` and `~/.config` when set.
-`lively-daemon --uninstall-user` removes both files and the autostart entry. Both commands are
+`lively-daemon --uninstall-user` removes these files and the autostart entry. Both commands are
 idempotent and need no running daemon. `Exec=` is the apphost of the build that ran the command
 (or `dotnet <dll>` with an absolute `dotnet` when there is no executable apphost): run it again
 after building into another folder (Debug/Release, another checkout). A running daemon keeps
@@ -321,6 +325,68 @@ running the old build until it exits (`Quit`).
   `Startup` setting is true and removes it when false, at start and on every settings change.
   The entry starts `lively-daemon`, which restores the layout. The UI's Settings page has a
   **Start at login** switch for it; `SetSettings` works too (example below).
+
+## Tray icon
+
+While the `ShowTrayIcon` setting is true, `lively-daemon` shows an icon in the system tray, as a
+[StatusNotifierItem](https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/) with a
+[dbusmenu](../src/lively/lively.Ipc/dbus-xml/com.canonical.dbusmenu.xml) menu, served on the
+daemon's own bus connection (`lively.Core/Tray`):
+
+| What | Value |
+| --- | --- |
+| Item | `/StatusNotifierItem`, `org.kde.StatusNotifierItem`: `Category` `ApplicationStatus`, `Id` `io.github.lively_linux.Lively`, `Title` `Lively Wallpaper`, `Status` `Active`, `IconName` `io.github.lively_linux.Lively`, `IconThemePath` the build's `icons/` folder, `ItemIsMenu` false, `Menu` `/MenuBar`, `ToolTip` "Lively Wallpaper" with "Wallpapers playing", "Wallpapers paused" or "No wallpaper set" |
+| Menu | `/MenuBar`, `com.canonical.dbusmenu` version 3 |
+| Bus name | `org.kde.StatusNotifierItem-<pid>-<n>`, a new `<n>` each time the icon is shown |
+| Watcher | `org.kde.StatusNotifierWatcher` at `/StatusNotifierWatcher` (kded in Plasma) |
+
+- **Registration:** showing the icon exports both objects, takes the bus name and calls
+  `RegisterStatusNotifierItem` with that name. The daemon follows the watcher's name and registers
+  again whenever it gets a new owner (kded or plasmashell restarted). Without a watcher it logs that
+  once at start and waits; the daemon works the same without a tray.
+- **Hiding:** a watcher forgets an item only when the item's bus name loses its owner; the daemon's
+  connection and `io.github.lively_linux.Daemon` stay. That is why the item has a name of its own:
+  turning `ShowTrayIcon` off releases it and removes both objects, and turning it on takes a new
+  name and registers again.
+- **Icon:** `IconName` is found in the icon theme once `--install-user` put the PNG into
+  `~/.local/share/icons/hicolor/256x256/apps`; builds that are not installed have the same PNG in
+  `<build>/icons/hicolor/256x256/apps`, which `IconThemePath` points at. There is no `IconPixmap`.
+- **Left click** (`Activate`) and **Open Lively:** when the UI owns `io.github.lively_linux.Lively`,
+  the daemon calls `org.freedesktop.Application.Activate` on it, with the XDG activation token that
+  Plasma sent first (`ProvideXdgActivationToken`) as `activation-token`. Otherwise it starts the
+  `lively` next to `lively-daemon` (the UI's build folder holds both) with the token as
+  `XDG_ACTIVATION_TOKEN`. A daemon that runs as a systemd unit (D-Bus activation, autostart) starts
+  it through `systemd-run --user --scope`, so the UI does not end with the daemon's unit. A daemon
+  built on its own, without the UI next to it, logs that it cannot start the UI. Middle click,
+  `ContextMenu` and the wheel do nothing; the tray shows the menu itself.
+- **Menu:** the ids never change; labels and the enabled state follow the wallpapers, and the
+  daemon sends `ItemsPropertiesUpdated` for the entries that changed (and `NewToolTip`) when the
+  wallpapers pause, resume, start or close. `GetLayout` always has revision 1.
+
+  | Id | Label | Action |
+  | --- | --- | --- |
+  | 0 | (root, `children-display` `submenu`) | |
+  | 1 | Open Lively | as a left click |
+  | 2 | Pause wallpapers / Resume wallpapers | `SetPaused` with the other state |
+  | 3 | Close all wallpapers (disabled while none runs) | `CloseAllWallpapers` |
+  | 4 | (separator, `type` `separator`) | |
+  | 5 | Quit | `Quit` |
+
+```bash
+P=$(busctl --user status io.github.lively_linux.Daemon | sed -n 's/^PID=//p')
+N=$(busctl --user list | grep -o "org.kde.StatusNotifierItem-$P-[0-9]*")   # the daemon's item, not another app's
+busctl --user introspect $N /StatusNotifierItem org.kde.StatusNotifierItem
+busctl --user get-property $N /StatusNotifierItem org.kde.StatusNotifierItem ToolTip
+# (sa(iiay)ss) "" 0 "Lively Wallpaper" "No wallpaper set"
+busctl --user introspect $N /MenuBar com.canonical.dbusmenu
+busctl --user call -- $N /MenuBar com.canonical.dbusmenu GetLayout iias 0 -1 1 label
+# u(ia{sv}av) 1 0 0 5 (ia{sv}av) 1 1 "label" s "Open Lively" 0 (ia{sv}av) 2 1 "label" s "Pause wallpapers" 0
+#   (ia{sv}av) 3 1 "label" s "Close all wallpapers" 0 (ia{sv}av) 4 0 0 (ia{sv}av) 5 1 "label" s "Quit" 0
+busctl --user call $N /MenuBar com.canonical.dbusmenu Event isvu 2 clicked i 0 0   # Pause wallpapers
+busctl --user call $N /StatusNotifierItem org.kde.StatusNotifierItem Activate ii 0 0   # open the UI
+busctl --user call org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.freedesktop.DBus.Properties \
+    Get ss org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems   # Plasma lists "<name>/StatusNotifierItem"
+```
 
 ## Examples with busctl
 
