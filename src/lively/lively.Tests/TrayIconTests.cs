@@ -303,6 +303,25 @@ public sealed class TrayIconTests : IAsyncLifetime
     }
 
     [DBusFact]
+    public async Task TokenAndActivate_SentBackToBack_ActivateFindsTheToken()
+    {
+        // The item handler alone, with actions that are slow to store the token: run out of order, Activate would
+        // find none.
+        var actions = new FakeTrayActions { TokenDelay = TimeSpan.FromMilliseconds(100) };
+        var handler = new StatusNotifierItemHandler(daemon, TrayIcon.ItemPath, TrayIcon.MenuPath, tmp.Path, actions);
+        daemon.AddMethodHandler(handler);
+        var item = Item(daemon.UniqueName!);
+
+        // As Plasma does: the token, then Activate, without waiting for the first reply.
+        var token = item.ProvideXdgActivationTokenAsync("token-1");
+        var activate = item.ActivateAsync(0, 0);
+        await Task.WhenAll(token, activate);
+
+        await Wait.UntilAsync(() => actions.OpenedWithToken.Count == 1, "Activate");
+        Assert.Equal(["token-1"], actions.OpenedWithToken);
+    }
+
+    [DBusFact]
     public async Task Dispose_ReleasesTheNameAndTheObjects()
     {
         var watcher = await StartWatcherAsync();
