@@ -75,11 +75,13 @@ public sealed class FakeCoreClient : ICoreClient
     /// <summary>Recorded as ("SetSettings", WallpaperVolume, "").</summary>
     public async Task SetSettingsAsync(SettingsModel settings)
     {
-        await Record("SetSettings", settings.WallpaperVolume.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // Recorded (and CallError taken) at once; a failure is reported once the gate opens.
+        var call = Record("SetSettings", settings.WallpaperVolume.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (SetSettingsGate is { } gate)
         {
             await gate.Task;
         }
+        await call;
         Settings = Copy(settings);
     }
 

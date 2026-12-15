@@ -278,6 +278,7 @@ namespace lively
         private async Task WriteVolumeAsync(TimeSpan delay, CancellationToken ct)
         {
             volumeWrites++;
+            var failed = false;
             try
             {
                 if (delay > TimeSpan.Zero)
@@ -302,12 +303,18 @@ namespace lively
             }
             catch (Exception e)
             {
+                failed = true;
                 Logger.Error("Changing the wallpaper volume failed: " + Describe(e));
                 StatusMessage = "Could not change the volume: " + Describe(e);
             }
             finally
             {
                 volumeWrites--;
+                // The slider goes back to what the core has, unless a newer change is on its way.
+                if (failed && volumeWrites == 0 && settings.Current is { } current)
+                {
+                    SetVolumeFromCore(current.WallpaperVolume);
+                }
             }
         }
 
