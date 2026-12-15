@@ -49,6 +49,27 @@ namespace lively.Ipc
             }
         }
 
+        /// <summary>True when <paramref name="name"/> has an owner on the bus; never starts a service.</summary>
+        public static Task<bool> NameHasOwnerAsync(DBusConnection connection, string name)
+        {
+            ArgumentNullException.ThrowIfNull(connection);
+            ArgumentNullException.ThrowIfNull(name);
+            return connection.CallMethodAsync(CreateMessage(), (Message m, object? _) => m.GetBodyReader().ReadBool(), null);
+
+            MessageBuffer CreateMessage()
+            {
+                var writer = connection.GetMessageWriter();
+                writer.WriteMethodCallHeader(
+                    destination: BusName,
+                    path: BusPath,
+                    @interface: BusInterface,
+                    signature: "s",
+                    member: "NameHasOwner");
+                writer.WriteString(name);
+                return writer.CreateMessage();
+            }
+        }
+
         /// <summary>
         /// Makes the bus re-read its configuration and activation files. Buses usually also watch their
         /// service directories; this makes a new activation file usable at once.
