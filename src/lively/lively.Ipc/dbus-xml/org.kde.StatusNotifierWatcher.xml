@@ -1,0 +1,24 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <!--
+    https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/StatusNotifierWatcher/, owned as
+    org.kde.StatusNotifierWatcher at /StatusNotifierWatcher (by kded in Plasma). lively-daemon only registers its
+    item; the tests serve a fake watcher from this file.
+  -->
+  <interface name="org.kde.StatusNotifierWatcher">
+    <!-- A bus name (the item is then at /StatusNotifierItem) or an object path on the caller's connection. -->
+    <method name="RegisterStatusNotifierItem">
+      <arg name="service" type="s" direction="in"/>
+    </method>
+    <property name="RegisteredStatusNotifierItems" type="as" access="read"/>
+    <property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
+    <property name="ProtocolVersion" type="i" access="read"/>
+    <signal name="StatusNotifierItemRegistered">
+      <arg name="service" type="s"/>
+    </signal>
+    <signal name="StatusNotifierItemUnregistered">
+      <arg name="service" type="s"/>
+    </signal>
+  </interface>
+</node>
