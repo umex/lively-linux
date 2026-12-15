@@ -19,7 +19,7 @@ namespace lively.Core.Tray
     /// name.
     /// </para>
     /// <para>
-    /// The watcher's name is followed: whenever it gets a new owner (kded or plasmashell restarted) the item registers
+    /// The watcher's name is followed: whenever it gets a new owner (in Plasma 6, kded6 restarted) the item registers
     /// again. Without a watcher the icon waits for one, and the daemon runs as usual.
     /// </para>
     /// <para>

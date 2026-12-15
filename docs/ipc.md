@@ -338,12 +338,15 @@ daemon's own bus connection (`lively.Core/Tray`):
 | Item | `/StatusNotifierItem`, `org.kde.StatusNotifierItem`: `Category` `ApplicationStatus`, `Id` `io.github.lively_linux.Lively`, `Title` `Lively Wallpaper`, `Status` `Active`, `IconName` `io.github.lively_linux.Lively`, `IconThemePath` the build's `icons/` folder, `ItemIsMenu` false, `Menu` `/MenuBar`, `ToolTip` "Lively Wallpaper" with "Wallpapers playing", "Wallpapers paused" or "No wallpaper set" |
 | Menu | `/MenuBar`, `com.canonical.dbusmenu` version 3 |
 | Bus name | `org.kde.StatusNotifierItem-<pid>-<n>`, a new `<n>` each time the icon is shown |
-| Watcher | `org.kde.StatusNotifierWatcher` at `/StatusNotifierWatcher` (kded in Plasma) |
+| Watcher | `org.kde.StatusNotifierWatcher` at `/StatusNotifierWatcher` (a kded6 module in Plasma 6) |
 
 - **Registration:** showing the icon exports both objects, takes the bus name and calls
   `RegisterStatusNotifierItem` with that name. The daemon follows the watcher's name and registers
-  again whenever it gets a new owner (kded or plasmashell restarted). Without a watcher it logs that
-  once at start and waits; the daemon works the same without a tray.
+  again whenever it gets a new owner. In Plasma 6 the watcher is a module of kded6, so that happens
+  when kded6 restarts (`systemctl --user restart plasma-kded6.service`, or a new login); a
+  plasmashell restart leaves the watcher and its list alone, and the restarted tray reads the list
+  again. Without a watcher the daemon logs that once at start and waits; it works the same without
+  a tray.
 - **Hiding:** a watcher forgets an item only when the item's bus name loses its owner; the daemon's
   connection and `io.github.lively_linux.Daemon` stay. That is why the item has a name of its own:
   turning `ShowTrayIcon` off releases it and removes both objects, and turning it on takes a new
