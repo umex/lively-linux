@@ -595,6 +595,29 @@ public sealed class WallpaperServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task SettingsChanges_WhileAWallpaperLoads_EndAtTheLastVolume()
+    {
+        var settings = new JsonSettingsService(tmp.Combine("config", "Settings.json"));
+        settings.Replace(new SettingsModel { WallpaperVolume = 50 });
+        var service = CreateService(new MemoryLayoutStore(), settings);
+        var release = new TaskCompletionSource();
+        factory.Configure = p => p.OnShow = _ => release.Task;
+        var loading = service.SetWallpaperAsync(Model(rain), Display("DP-1"));
+        await Wait.UntilAsync(() => factory.Created.Count == 1, "player created");
+
+        // The gate is held by the loading wallpaper: 30 waits, then 50 comes back while 30 is still waiting.
+        settings.Replace(new SettingsModel { WallpaperVolume = 30 });
+        settings.Replace(new SettingsModel { WallpaperVolume = 50 });
+        release.SetResult();
+        await loading;
+
+        // Every queued change has run once a later call got the gate.
+        await service.SetPausedAsync(false);
+        Assert.Equal(50, service.Volume);
+        Assert.DoesNotContain(factory.Created[0].SentSnapshot(), m => m is LivelyVolumeCmd { Volume: 30 });
+    }
+
+    [Fact]
     public async Task SetPausedAndVolume_AfterShutdown_Throw()
     {
         var service = CreateService(new MemoryLayoutStore());

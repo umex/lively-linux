@@ -263,13 +263,16 @@ namespace lively.Core.Wallpapers
             }
         }
 
-        public async Task SetVolumeAsync(int volume)
+        public Task SetVolumeAsync(int volume) => SetVolumeAsync(() => volume);
+
+        /// <param name="read">Gives the volume once the gate is held.</param>
+        private async Task SetVolumeAsync(Func<int> read)
         {
-            var value = Math.Clamp(volume, 0, 100);
             await gate.WaitAsync().ConfigureAwait(false);
             try
             {
                 ThrowIfShutdown();
+                var value = Math.Clamp(read(), 0, 100);
                 if (this.volume == value)
                 {
                     return;
@@ -497,19 +500,17 @@ namespace lively.Core.Wallpapers
 
         private void OnSettingsChanged(object? sender, SettingsModel e)
         {
-            var value = Math.Clamp(e.WallpaperVolume, 0, 100);
-            if (value != volume)
-            {
-                // The event is synchronous; the volume is applied once the gate is free.
-                _ = ApplySettingsVolumeAsync(value);
-            }
+            // The event is synchronous; the volume is applied once the gate is free. Every change is queued, as the
+            // applied volume may be older than a change that is still waiting (50, 30, 50 must end at 50).
+            _ = ApplySettingsVolumeAsync();
         }
 
-        private async Task ApplySettingsVolumeAsync(int value)
+        private async Task ApplySettingsVolumeAsync()
         {
             try
             {
-                await SetVolumeAsync(value).ConfigureAwait(false);
+                // The settings' value when the gate is held: the last change wins, whatever order the waits end in.
+                await SetVolumeAsync(() => settings!.Settings.WallpaperVolume).ConfigureAwait(false);
             }
             catch (ObjectDisposedException)
             {
