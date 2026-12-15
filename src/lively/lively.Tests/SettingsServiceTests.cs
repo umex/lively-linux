@@ -135,6 +135,26 @@ public class SettingsServiceTests
     }
 
     [Fact]
+    public void Replace_ThatCannotBeSaved_KeepsTheSettingsAndRaisesNothing()
+    {
+        using var tmp = new TempDirectory();
+        var path = tmp.Combine("Settings.json");
+        var service = new JsonSettingsService(path);
+        var before = service.Settings;
+        var raised = 0;
+        service.SettingsChanged += (_, _) => raised++;
+        // A folder where the file should be: writing fails.
+        File.Delete(path);
+        Directory.CreateDirectory(path);
+
+        // IOException or UnauthorizedAccessException, depending on the platform.
+        Assert.NotNull(Record.Exception(() => service.Replace(new SettingsModel { WallpaperVolume = 50 })));
+
+        Assert.Same(before, service.Settings);
+        Assert.Equal(0, raised);
+    }
+
+    [Fact]
     public void CorruptFile_IsBackedUpAndReset()
     {
         using var tmp = new TempDirectory();
