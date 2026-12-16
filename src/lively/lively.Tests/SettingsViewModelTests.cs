@@ -26,7 +26,10 @@ public sealed class SettingsViewModelTests : IDisposable
     [Fact]
     public async Task Initialize_LoadsTheSettingsAndEnablesTheControls()
     {
-        core.Settings = new SettingsModel { Startup = true, AnimatedPreviews = false, ShowTrayIcon = false, WallpaperVolume = 35 };
+        core.Settings = new SettingsModel
+        {
+            Startup = true, AnimatedPreviews = false, ShowTrayIcon = false, WallpaperVolume = 35, PauseOnBattery = true, PauseInPowerSaver = true,
+        };
 
         var (vm, _) = await CreateAsync();
 
@@ -36,6 +39,8 @@ public sealed class SettingsViewModelTests : IDisposable
         Assert.False(vm.AnimatedPreviews);
         Assert.False(vm.ShowTrayIcon);
         Assert.Equal(35, vm.WallpaperVolume);
+        Assert.True(vm.PauseOnBattery);
+        Assert.True(vm.PauseInPowerSaver);
         Assert.Empty(core.Calls);
     }
 
@@ -64,6 +69,8 @@ public sealed class SettingsViewModelTests : IDisposable
         Assert.Equal("Reading the settings from lively-daemon…", vm.StatusMessage);
         Assert.True(vm.AnimatedPreviews);
         Assert.True(vm.ShowTrayIcon);
+        Assert.False(vm.PauseOnBattery);
+        Assert.False(vm.PauseInPowerSaver);
     }
 
     [Fact]
@@ -86,6 +93,8 @@ public sealed class SettingsViewModelTests : IDisposable
     [InlineData(nameof(SettingsViewModel.Startup))]
     [InlineData(nameof(SettingsViewModel.AnimatedPreviews))]
     [InlineData(nameof(SettingsViewModel.ShowTrayIcon))]
+    [InlineData(nameof(SettingsViewModel.PauseOnBattery))]
+    [InlineData(nameof(SettingsViewModel.PauseInPowerSaver))]
     public async Task Switch_IsWrittenAtOnceKeepingTheOtherSettings(string name)
     {
         core.Settings = new SettingsModel { Language = "de-DE", WallpaperVolume = 25, Startup = false };
@@ -162,11 +171,16 @@ public sealed class SettingsViewModelTests : IDisposable
     {
         var (vm, library) = await CreateAsync();
 
-        core.RaiseSettingsChanged(new SettingsModel { Startup = true, AnimatedPreviews = false, ShowTrayIcon = false, WallpaperVolume = 80 });
+        core.RaiseSettingsChanged(new SettingsModel
+        {
+            Startup = true, AnimatedPreviews = false, ShowTrayIcon = false, WallpaperVolume = 80, PauseOnBattery = true, PauseInPowerSaver = true,
+        });
 
         Assert.True(vm.Startup);
         Assert.False(vm.AnimatedPreviews);
         Assert.False(vm.ShowTrayIcon);
+        Assert.True(vm.PauseOnBattery);
+        Assert.True(vm.PauseInPowerSaver);
         Assert.Equal(80, vm.WallpaperVolume);
         Assert.False(library.AnimatedPreviews);
         Assert.Equal(80, library.WallpaperVolume);

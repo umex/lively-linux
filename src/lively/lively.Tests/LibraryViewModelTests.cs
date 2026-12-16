@@ -225,6 +225,51 @@ public sealed class LibraryViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task AutoPauseNote_IsReadAtStartAndFollowsTheSignal()
+    {
+        core.AutoPause = ["battery"];
+
+        var vm = await CreateConnectedAsync();
+
+        Assert.Equal("Paused while on battery", vm.AutoPauseNote);
+        Assert.False(vm.IsPaused);
+        Assert.Equal("Pause", vm.PauseButtonText);
+
+        core.RaiseAutoPauseChanged("battery", "power-saver");
+        Assert.Equal("Paused while on battery and in power-saver mode", vm.AutoPauseNote);
+        core.RaiseAutoPauseChanged("power-saver");
+        Assert.Equal("Paused while in power-saver mode", vm.AutoPauseNote);
+        core.RaiseAutoPauseChanged();
+        Assert.Null(vm.AutoPauseNote);
+    }
+
+    [Fact]
+    public async Task AutoPauseNote_DaemonGoneAndBack_IsClearedThenReadAgain()
+    {
+        var vm = await CreateConnectedAsync();
+        core.RaiseAutoPauseChanged("power-saver");
+
+        core.RaiseAvailableChanged(false);
+        Assert.Null(vm.AutoPauseNote);
+
+        core.AutoPause = ["battery"];
+        core.RaiseAvailableChanged(true);
+        await Wait.UntilAsync(() => vm.IsCoreAvailable, "the library to be read again");
+        Assert.Equal("Paused while on battery", vm.AutoPauseNote);
+    }
+
+    [Fact]
+    public async Task AutoPauseNote_OlderDaemonWithoutGetAutoPause_IsNoNoteAndNoFailure()
+    {
+        core.GetAutoPauseError = new DBusErrorReplyException("org.freedesktop.DBus.Error.UnknownMethod", "No such method");
+
+        var vm = await CreateConnectedAsync();
+
+        Assert.True(vm.IsCoreAvailable);
+        Assert.Null(vm.AutoPauseNote);
+    }
+
+    [Fact]
     public async Task TogglePause_CallsCoreAndFollowsSignal()
     {
         var posted = 0;

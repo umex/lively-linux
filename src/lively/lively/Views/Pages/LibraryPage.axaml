@@ -63,8 +63,15 @@
               Command="{Binding CloseWallpaperCommand}" IsEnabled="{Binding IsCoreAvailable}"/>
       <Button Grid.Column="3" Margin="8,0,0,0" Content="Close all"
               Command="{Binding CloseAllWallpapersCommand}" IsEnabled="{Binding IsCoreAvailable}"/>
-      <Button Grid.Column="4" Margin="8,0,0,0" Content="{Binding PauseButtonText}"
-              Command="{Binding TogglePauseCommand}" IsEnabled="{Binding IsCoreAvailable}"/>
+      <StackPanel Grid.Column="4" Margin="8,0,0,0" Orientation="Horizontal" Spacing="6">
+        <Button Content="{Binding PauseButtonText}"
+                Command="{Binding TogglePauseCommand}" IsEnabled="{Binding IsCoreAvailable}"/>
+        <!-- Why the power rules pause the wallpapers; the button stays the user's own pause. -->
+        <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="#BFFFFFFF"
+                   Text="{Binding AutoPauseNote}"
+                   IsVisible="{Binding AutoPauseNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   ToolTip.Tip="Set on the Settings page (Power). The wallpapers play again when this is over, unless you paused them."/>
+      </StackPanel>
       <Button Grid.Column="5" Margin="8,0,0,0" Content="Customise…"
               ToolTip.Tip="Change the properties of the wallpaper running on the selected display"
               Command="{Binding CustomiseRunningCommand}"/>
