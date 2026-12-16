@@ -27,6 +27,16 @@ namespace lively.Models
         /// setting existed also gets true.
         /// </summary>
         public bool ShowTrayIcon { get; set; } = true;
+        /// <summary>
+        /// True when lively-daemon pauses every wallpaper while the computer runs on battery (UPower's OnBattery). Off by
+        /// default, also for a settings file written before this setting existed.
+        /// </summary>
+        public bool PauseOnBattery { get; set; }
+        /// <summary>
+        /// True when lively-daemon pauses every wallpaper while the power-saver power profile is active. Off by default,
+        /// also for a settings file written before this setting existed.
+        /// </summary>
+        public bool PauseInPowerSaver { get; set; }
 
         public SettingsModel()
         {

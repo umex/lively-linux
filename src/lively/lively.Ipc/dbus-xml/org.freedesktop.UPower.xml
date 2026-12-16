@@ -1,0 +1,12 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <!--
+    https://upower.freedesktop.org/docs/UPower.html, owned as org.freedesktop.UPower at /org/freedesktop/UPower on the
+    system bus. Only the part the power rules use is declared: lively-daemon reads OnBattery and follows its
+    PropertiesChanged (DBusPowerMonitor reads it without a proxy); the tests serve a fake UPower from this file.
+  -->
+  <interface name="org.freedesktop.UPower">
+    <property name="OnBattery" type="b" access="read"/>
+  </interface>
+</node>

@@ -25,7 +25,6 @@ namespace lively.Core.Tray
         private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
 
         public const string ExecutableName = "lively";
-        private const string NameHasNoOwner = "org.freedesktop.DBus.Error.NameHasNoOwner";
         private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(5);
 
         private readonly string busName;
@@ -66,7 +65,7 @@ namespace lively.Core.Tray
                     Logger.Info("Activated the running UI.");
                     return;
                 }
-                catch (DBusErrorReplyException e) when (e.ErrorName is DBusActivation.ServiceUnknown or NameHasNoOwner)
+                catch (DBusErrorReplyException e) when (e.ErrorName is DBusActivation.ServiceUnknown or DBusActivation.NameHasNoOwner)
                 {
                     Logger.Info("The UI quit before it could be activated; starting it.");
                 }

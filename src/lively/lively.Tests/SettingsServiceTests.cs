@@ -98,6 +98,33 @@ public class SettingsServiceTests
     }
 
     [Fact]
+    public void PowerRules_AreOffInANewFileAnOldFileAndASetSettingsWithoutThem()
+    {
+        using var tmp = new TempDirectory();
+        var service = new JsonSettingsService(tmp.Combine("Settings.json"));
+        Assert.False(service.Settings.PauseOnBattery);
+        Assert.False(service.Settings.PauseInPowerSaver);
+        var saved = JObject.Parse(File.ReadAllText(tmp.Combine("Settings.json")));
+        Assert.False(saved.Value<bool>(nameof(SettingsModel.PauseOnBattery)));
+        Assert.False(saved.Value<bool>(nameof(SettingsModel.PauseInPowerSaver)));
+
+        // A Settings.json written before the power rules existed.
+        var old = new JsonSettingsService(tmp.WriteFile("""{"AnimatedPreviews":true,"ShowTrayIcon":true}""", "Old.json"));
+        Assert.False(old.Settings.PauseOnBattery);
+        Assert.False(old.Settings.PauseInPowerSaver);
+
+        // On in the file: kept.
+        var on = new JsonSettingsService(tmp.WriteFile("""{"PauseOnBattery":true,"PauseInPowerSaver":true}""", "On.json"));
+        Assert.True(on.Settings.PauseOnBattery);
+        Assert.True(on.Settings.PauseInPowerSaver);
+
+        // SetSettings replaces the whole object: without them they are off.
+        on.ApplyJson("""{"WallpaperVolume":10}""");
+        Assert.False(on.Settings.PauseOnBattery);
+        Assert.False(on.Settings.PauseInPowerSaver);
+    }
+
+    [Fact]
     public async Task Replace_RaisesTheEventsInTheOrderOfTheReplacements()
     {
         using var tmp = new TempDirectory();

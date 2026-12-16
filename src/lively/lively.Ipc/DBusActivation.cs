@@ -10,6 +10,9 @@ namespace lively.Ipc
         /// <summary>Error of <see cref="StartServiceByNameAsync"/> when no activation file provides the name.</summary>
         public const string ServiceUnknown = "org.freedesktop.DBus.Error.ServiceUnknown";
 
+        /// <summary>Error of <see cref="GetNameOwnerAsync"/>'s call when the name has no owner.</summary>
+        public const string NameHasNoOwner = "org.freedesktop.DBus.Error.NameHasNoOwner";
+
         /// <summary><see cref="StartServiceByNameAsync"/> result: the service was started.</summary>
         public const uint StartReplySuccess = 1;
 
@@ -65,6 +68,38 @@ namespace lively.Ipc
                     @interface: BusInterface,
                     signature: "s",
                     member: "NameHasOwner");
+                writer.WriteString(name);
+                return writer.CreateMessage();
+            }
+        }
+
+        /// <summary>
+        /// The unique name of the connection that owns <paramref name="name"/>, null when the name has no owner;
+        /// never starts a service.
+        /// </summary>
+        public static async Task<string?> GetNameOwnerAsync(DBusConnection connection, string name)
+        {
+            ArgumentNullException.ThrowIfNull(connection);
+            ArgumentNullException.ThrowIfNull(name);
+            try
+            {
+                return await connection.CallMethodAsync(CreateMessage(), (Message m, object? _) => m.GetBodyReader().ReadString(), null)
+                    .ConfigureAwait(false);
+            }
+            catch (DBusErrorReplyException e) when (e.ErrorName == NameHasNoOwner)
+            {
+                return null;
+            }
+
+            MessageBuffer CreateMessage()
+            {
+                var writer = connection.GetMessageWriter();
+                writer.WriteMethodCallHeader(
+                    destination: BusName,
+                    path: BusPath,
+                    @interface: BusInterface,
+                    signature: "s",
+                    member: "GetNameOwner");
                 writer.WriteString(name);
                 return writer.CreateMessage();
             }
