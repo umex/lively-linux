@@ -198,6 +198,30 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
     }
 
     [DBusFact]
+    public async Task AutoPause_RoundTripsAndSignals_WithoutTheUsersPause()
+    {
+        await StartAsync();
+        var reasons = new ConcurrentQueue<string[]>();
+        var paused = new ConcurrentQueue<bool>();
+        client.AutoPauseChanged += (_, r) => reasons.Enqueue(r.ToArray());
+        client.PausedChanged += (_, p) => paused.Enqueue(p);
+        Assert.Empty(await client.GetAutoPauseAsync());
+
+        await service.SetAutoPauseReasonsAsync(["power-saver", "battery"]);
+        Assert.Equal(["battery", "power-saver"], await client.GetAutoPauseAsync());
+        await Wait.UntilAsync(() => reasons.Count == 1, "AutoPauseChanged signal");
+        Assert.False(await client.GetPausedAsync());
+
+        await service.SetAutoPauseReasonsAsync(["battery", "power-saver"]); // unchanged: no signal
+        await service.SetAutoPauseReasonsAsync([]);
+        Assert.Empty(await client.GetAutoPauseAsync());
+        await Wait.UntilAsync(() => reasons.Count == 2, "AutoPauseChanged signal with no reason");
+
+        Assert.Equal([["battery", "power-saver"], []], reasons);
+        Assert.Empty(paused);
+    }
+
+    [DBusFact]
     public async Task SlowSetWallpaper_DoesNotBlockOtherCalls()
     {
         await StartAsync();

@@ -45,6 +45,8 @@ namespace lively.Ipc
 
         public event EventHandler<bool>? PausedChanged;
 
+        public event EventHandler<IReadOnlyList<string>>? AutoPauseChanged;
+
         public event EventHandler<CoreWallpaperUpdatedEventArgs>? WallpaperUpdated;
 
         public event EventHandler<CoreWallpaperDeletedEventArgs>? WallpaperDeleted;
@@ -76,6 +78,10 @@ namespace lively.Ipc
             ct.ThrowIfCancellationRequested();
             watchers.Add(await proxy.WatchPausedChangedAsync(
                 paused => Post(() => PausedChanged?.Invoke(this, paused)),
+                emitOnCapturedContext: false).ConfigureAwait(false));
+            ct.ThrowIfCancellationRequested();
+            watchers.Add(await proxy.WatchAutoPauseChangedAsync(
+                reasons => Post(() => AutoPauseChanged?.Invoke(this, reasons)),
                 emitOnCapturedContext: false).ConfigureAwait(false));
             ct.ThrowIfCancellationRequested();
             watchers.Add(await proxy.WatchWallpaperUpdatedAsync(
@@ -156,6 +162,8 @@ namespace lively.Ipc
         public Task SetPausedAsync(bool paused) => proxy.SetPausedAsync(paused);
 
         public Task<bool> GetPausedAsync() => proxy.GetPausedAsync();
+
+        public async Task<IReadOnlyList<string>> GetAutoPauseAsync() => await proxy.GetAutoPauseAsync().ConfigureAwait(false);
 
         public Task<string> ImportVideoAsync(string path)
         {

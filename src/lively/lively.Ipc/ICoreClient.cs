@@ -32,10 +32,17 @@ namespace lively.Ipc
 
         Task SetSettingsAsync(SettingsModel settings);
 
-        /// <summary>Pauses or resumes every wallpaper.</summary>
+        /// <summary>Sets the user's pause: pauses or resumes every wallpaper.</summary>
         Task SetPausedAsync(bool paused);
 
+        /// <summary>The user's pause; automatic pause reasons do not change it.</summary>
         Task<bool> GetPausedAsync();
+
+        /// <summary>
+        /// The automatic pause reasons that are active, sorted (<c>battery</c>, <c>power-saver</c>); empty when none is.
+        /// The wallpapers are paused while one is, whatever <see cref="GetPausedAsync"/> says.
+        /// </summary>
+        Task<IReadOnlyList<string>> GetAutoPauseAsync();
 
         /// <summary>Copies a video file into the library.</summary>
         /// <param name="path">Absolute path of the video file.</param>
@@ -100,8 +107,11 @@ namespace lively.Ipc
 
         event EventHandler<CoreErrorEventArgs>? Error;
 
-        /// <summary>The wallpapers were paused (true) or resumed (false).</summary>
+        /// <summary>The user paused (true) or resumed (false) the wallpapers.</summary>
         event EventHandler<bool>? PausedChanged;
+
+        /// <summary>The automatic pause reasons changed; the argument is the new list, as <see cref="GetAutoPauseAsync"/> gives it.</summary>
+        event EventHandler<IReadOnlyList<string>>? AutoPauseChanged;
 
         /// <summary>A wallpaper folder's LivelyInfo.json changed (a web wallpaper got its thumbnail).</summary>
         event EventHandler<CoreWallpaperUpdatedEventArgs>? WallpaperUpdated;

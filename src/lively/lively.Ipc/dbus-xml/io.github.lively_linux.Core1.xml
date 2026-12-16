@@ -32,12 +32,20 @@
     <method name="SetSettings">
       <arg name="settings" type="s" direction="in"/>
     </method>
-    <!-- pauses or resumes every wallpaper; wallpapers started later follow -->
+    <!--
+      the user's pause: pauses or resumes every wallpaper; wallpapers started later follow. The wallpapers stay paused
+      while an automatic pause reason is active (GetAutoPause).
+    -->
     <method name="SetPaused">
       <arg name="paused" type="b" direction="in"/>
     </method>
+    <!-- the user's pause, as SetPaused set it; automatic pause reasons do not change it -->
     <method name="GetPaused">
       <arg name="paused" type="b" direction="out"/>
+    </method>
+    <!-- the automatic pause reasons that are active, sorted: "battery", "power-saver"; empty when none -->
+    <method name="GetAutoPause">
+      <arg name="reasons" type="as" direction="out"/>
     </method>
     <!-- copies a video file (absolute path) into the library; returns the new wallpaper folder -->
     <method name="ImportVideo">
@@ -107,9 +115,13 @@
       <arg name="display" type="s"/>
       <arg name="message" type="s"/>
     </signal>
-    <!-- sent only when the value changes -->
+    <!-- the user's pause changed; sent only when the value changes -->
     <signal name="PausedChanged">
       <arg name="paused" type="b"/>
+    </signal>
+    <!-- the automatic pause reasons changed; reasons is the new list, as GetAutoPause returns it. Sent only on a change. -->
+    <signal name="AutoPauseChanged">
+      <arg name="reasons" type="as"/>
     </signal>
     <!-- the LivelyInfo.json of a wallpaper folder changed (a web wallpaper got its thumbnail); reload that folder -->
     <signal name="WallpaperUpdated">

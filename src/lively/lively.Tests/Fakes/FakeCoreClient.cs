@@ -19,10 +19,14 @@ public sealed class FakeCoreClient : ICoreClient
     /// <summary>Returned by GetPausedAsync.</summary>
     public bool Paused { get; set; }
 
+    /// <summary>Returned by GetAutoPauseAsync.</summary>
+    public List<string> AutoPause { get; set; } = [];
+
     public event EventHandler<CoreWallpaperChangedEventArgs>? WallpaperChanged;
     public event EventHandler? DisplaysChanged;
     public event EventHandler<CoreErrorEventArgs>? Error;
     public event EventHandler<bool>? PausedChanged;
+    public event EventHandler<IReadOnlyList<string>>? AutoPauseChanged;
     public event EventHandler<CoreWallpaperUpdatedEventArgs>? WallpaperUpdated;
     public event EventHandler<CoreWallpaperDeletedEventArgs>? WallpaperDeleted;
     public event EventHandler<string>? WallpaperPropertiesChanged;
@@ -33,6 +37,7 @@ public sealed class FakeCoreClient : ICoreClient
     public void RaiseDisplaysChanged() => DisplaysChanged?.Invoke(this, EventArgs.Empty);
     public void RaiseError(string display, string message) => Error?.Invoke(this, new CoreErrorEventArgs(display, message));
     public void RaisePausedChanged(bool paused) => PausedChanged?.Invoke(this, paused);
+    public void RaiseAutoPauseChanged(params string[] reasons) => AutoPauseChanged?.Invoke(this, reasons);
     public void RaiseWallpaperUpdated(string folder) => WallpaperUpdated?.Invoke(this, new CoreWallpaperUpdatedEventArgs(folder));
     public void RaiseWallpaperDeleted(string folder) => WallpaperDeleted?.Invoke(this, new CoreWallpaperDeletedEventArgs(folder));
     public void RaiseWallpaperPropertiesChanged(string display) => WallpaperPropertiesChanged?.Invoke(this, display);
@@ -119,6 +124,8 @@ public sealed class FakeCoreClient : ICoreClient
     public Task SetPausedAsync(bool paused) => Record("SetPaused", paused.ToString());
 
     public Task<bool> GetPausedAsync() => Task.FromResult(Paused);
+
+    public Task<IReadOnlyList<string>> GetAutoPauseAsync() => Task.FromResult<IReadOnlyList<string>>(AutoPause.ToList());
 
     /// <summary>Returned by ImportVideoAsync, ImportWebAsync, AddUrlAsync and ImportPackageAsync.</summary>
     public string ImportResultFolder { get; set; } = "";
