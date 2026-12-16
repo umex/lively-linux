@@ -62,6 +62,10 @@ public sealed class PowerMonitorTests : IAsyncLifetime
     private Task WaitForAsync(PowerState expected, string because) =>
         Wait.UntilAsync(() => monitor!.State == expected, because + $" (state {monitor!.State})");
 
+    /// <summary>The monitor sets its state before it raises Changed: a wait for the state can end before the last one.</summary>
+    private Task WaitForChangesAsync(int count) =>
+        Wait.UntilAsync(() => changes.Count >= count, $"{count} Changed");
+
     [DBusFact]
     public async Task Start_ReadsTheServices()
     {
@@ -99,6 +103,7 @@ public sealed class PowerMonitorTests : IAsyncLifetime
         upower.SetOnBattery(false);
         await WaitForAsync(new PowerState(false, false), "on mains power");
 
+        await WaitForChangesAsync(4);
         Assert.Equal([new(true, false), new(true, true), new(true, false), new(false, false)], changes);
     }
 
@@ -113,6 +118,7 @@ public sealed class PowerMonitorTests : IAsyncLifetime
         upower.InvalidateOnBattery(false);
         await WaitForAsync(new PowerState(false, false), "OnBattery read again");
 
+        await WaitForChangesAsync(2);
         Assert.Equal([new(true, false), new(false, false)], changes);
     }
 
