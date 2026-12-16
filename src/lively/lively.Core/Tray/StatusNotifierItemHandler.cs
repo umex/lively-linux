@@ -1,4 +1,5 @@
 using lively.Common;
+using lively.Core.Power;
 using lively.Core.Tray.DBus;
 using Tmds.DBus.Protocol;
 
@@ -6,7 +7,7 @@ namespace lively.Core.Tray
 {
     /// <summary>
     /// Serves org.kde.StatusNotifierItem: a themed icon (<see cref="IconName"/>, also looked up in
-    /// <see cref="IconThemePath"/>), a tooltip that says whether the wallpapers play, and the menu at
+    /// <see cref="IconThemePath"/>), a tooltip that says whether the wallpapers play and why they are paused, and the menu at
     /// <see cref="MenuPath"/>. A left click (Activate) opens the UI; the other clicks and the wheel do nothing, and the
     /// host shows the menu itself.
     /// </summary>
@@ -67,14 +68,33 @@ namespace lively.Core.Tray
 
         public (string, (int, int, byte[])[], string, string) ToolTip => (string.Empty, [], ItemTitle, ToolTipText(actions.State));
 
-        /// <summary>The tooltip's description for a state.</summary>
+        /// <summary>The tooltip's description for a state; the user's pause comes first.</summary>
         public static string ToolTipText(TrayMenuState state)
         {
             if (state.Paused)
             {
                 return "Wallpapers paused";
             }
+            if (state.AutoPaused != null)
+            {
+                return "Paused: " + state.AutoPaused;
+            }
             return state.HasWallpapers ? "Wallpapers playing" : "No wallpaper set";
+        }
+
+        /// <summary>
+        /// <see cref="TrayMenuState.AutoPaused"/> for the automatic pause reasons, in their order: "on battery",
+        /// "power saver", an unknown reason as it is; null for none.
+        /// </summary>
+        public static string? AutoPauseText(IEnumerable<string> reasons)
+        {
+            var parts = reasons.Select(r => r switch
+            {
+                PowerPauseRules.BatteryReason => "on battery",
+                PowerPauseRules.PowerSaverReason => "power saver",
+                _ => r,
+            }).ToList();
+            return parts.Count == 0 ? null : string.Join(", ", parts);
         }
 
         /// <summary>Tells the host to read the tooltip again.</summary>

@@ -152,6 +152,22 @@ public sealed class TrayMenuTests : IDisposable
     }
 
     [Fact]
+    public void ToolTip_SaysWhyTheWallpapersArePausedAutomatically_UnlessTheUserPausedThem()
+    {
+        Assert.Null(StatusNotifierItemHandler.AutoPauseText([]));
+        Assert.Equal("on battery", StatusNotifierItemHandler.AutoPauseText(["battery"]));
+        Assert.Equal("power saver", StatusNotifierItemHandler.AutoPauseText(["power-saver"]));
+        var both = StatusNotifierItemHandler.AutoPauseText(["battery", "power-saver"]);
+        Assert.Equal("on battery, power saver", both);
+        Assert.Equal("on battery, fullscreen", StatusNotifierItemHandler.AutoPauseText(["battery", "fullscreen"]));
+
+        Assert.Equal("Paused: on battery, power saver", StatusNotifierItemHandler.ToolTipText(Playing with { AutoPaused = both }));
+        Assert.Equal("Wallpapers paused", StatusNotifierItemHandler.ToolTipText(Playing with { Paused = true, AutoPaused = both }));
+        // The menu's pause entry stays the user's.
+        Assert.Empty(TrayMenu.Changes(Playing, Playing with { AutoPaused = both }));
+    }
+
+    [Fact]
     public async Task Handler_GetLayout_FollowsTheState()
     {
         var (revision, layout) = await handler.GetLayoutAsync(TrayMenu.RootId, -1, []);

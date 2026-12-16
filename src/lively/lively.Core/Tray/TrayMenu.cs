@@ -2,10 +2,14 @@ using Tmds.DBus.Protocol;
 
 namespace lively.Core.Tray
 {
-    /// <summary>What the tray menu shows: the labels and enabled states follow it.</summary>
-    /// <param name="Paused">The wallpapers are paused: the pause entry reads "Resume wallpapers".</param>
+    /// <summary>What the tray menu and the tooltip show: the labels and enabled states follow it.</summary>
+    /// <param name="Paused">The user paused the wallpapers: the pause entry reads "Resume wallpapers".</param>
     /// <param name="HasWallpapers">At least one wallpaper runs: "Close all wallpapers" is enabled.</param>
-    public readonly record struct TrayMenuState(bool Paused, bool HasWallpapers);
+    /// <param name="AutoPaused">
+    /// Why the wallpapers are paused automatically, as the tooltip says it ("on battery, power saver"); null while no
+    /// automatic pause reason is active. The menu does not show it: its pause entry is the user's pause.
+    /// </param>
+    public readonly record struct TrayMenuState(bool Paused, bool HasWallpapers, string? AutoPaused = null);
 
     /// <summary>One entry of the tray menu, with its com.canonical.dbusmenu properties.</summary>
     public sealed record TrayMenuItem(int Id, string Label, bool Enabled = true, string? IconName = null, bool IsSeparator = false)
