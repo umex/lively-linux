@@ -125,7 +125,13 @@ public sealed class FakeCoreClient : ICoreClient
 
     public Task<bool> GetPausedAsync() => Task.FromResult(Paused);
 
-    public Task<IReadOnlyList<string>> GetAutoPauseAsync() => Task.FromResult<IReadOnlyList<string>>(AutoPause.ToList());
+    /// <summary>When set, GetAutoPauseAsync throws it.</summary>
+    public Exception? GetAutoPauseError { get; set; }
+
+    public Task<IReadOnlyList<string>> GetAutoPauseAsync() =>
+        GetAutoPauseError != null
+            ? Task.FromException<IReadOnlyList<string>>(GetAutoPauseError)
+            : Task.FromResult<IReadOnlyList<string>>(AutoPause.ToList());
 
     /// <summary>Returned by ImportVideoAsync, ImportWebAsync, AddUrlAsync and ImportPackageAsync.</summary>
     public string ImportResultFolder { get; set; } = "";

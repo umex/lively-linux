@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using lively.Core.Library;
+using lively.Core.Power;
 using lively.Helpers;
 using lively.Ipc;
 using lively.Models;
@@ -19,6 +20,8 @@ namespace lively
     public partial class LibraryViewModel : ObservableObject
     {
         private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
+        /// <summary>The error of a call a daemon does not know, such as an older daemon still running after an update.</summary>
+        private const string UnknownMethod = "org.freedesktop.DBus.Error.UnknownMethod";
 
         private readonly List<string> wallpaperScanFolders;
         private readonly ICoreClient? core;
@@ -80,6 +83,7 @@ namespace lively
                 core.Error += (_, e) => this.post(() => StatusMessage = $"Error on {DescribeDisplay(e.DisplayId)}: {e.Message}");
                 core.DisplaysChanged += (_, _) => this.post(() => _ = ReloadDisplaysAsync());
                 core.PausedChanged += (_, paused) => this.post(() => IsPaused = paused);
+                core.AutoPauseChanged += (_, reasons) => this.post(() => AutoPauseNote = DescribeAutoPause(reasons));
                 core.WallpaperUpdated += (_, e) => this.post(() => OnWallpaperUpdated(e.FolderPath));
                 core.WallpaperDeleted += (_, e) => this.post(() => OnWallpaperDeleted(e.FolderPath));
                 core.AvailableChanged += (_, available) => this.post(() => OnCoreAvailableChanged(available));
@@ -165,7 +169,7 @@ namespace lively
         }
 
         private bool _isPaused;
-        /// <summary>True while the core has the wallpapers paused, as last reported by the core.</summary>
+        /// <summary>True while the user has the wallpapers paused, as last reported by the core.</summary>
         public bool IsPaused
         {
             get { return _isPaused; }
@@ -180,6 +184,33 @@ namespace lively
 
         /// <summary>Label of the pause button: what pressing it does.</summary>
         public string PauseButtonText => IsPaused ? "Resume" : "Pause";
+
+        private string? _autoPauseNote;
+        /// <summary>
+        /// Why the core pauses the wallpapers on its own, shown next to the pause button ("Paused while on battery");
+        /// null while no automatic pause reason is active.
+        /// </summary>
+        public string? AutoPauseNote
+        {
+            get { return _autoPauseNote; }
+            private set { SetProperty(ref _autoPauseNote, value); }
+        }
+
+        /// <summary>The note for the automatic pause reasons; null for none. An unknown reason is named as it is.</summary>
+        public static string? DescribeAutoPause(IReadOnlyCollection<string> reasons)
+        {
+            if (reasons.Count == 0)
+            {
+                return null;
+            }
+            var parts = reasons.Select(r => r switch
+            {
+                PowerPauseRules.BatteryReason => "on battery",
+                PowerPauseRules.PowerSaverReason => "in power-saver mode",
+                _ => r,
+            });
+            return "Paused while " + string.Join(" and ", parts);
+        }
 
         private bool _animatedPreviews = true;
         /// <summary>
@@ -365,6 +396,7 @@ namespace lively
                 }
                 OnPropertyChanged(nameof(RunningWallpapers));
                 IsPaused = await core.GetPausedAsync();
+                AutoPauseNote = DescribeAutoPause(await GetAutoPauseAsync(core));
                 // Sets the volume and the animated previews through OnSettingsChanged.
                 await settings.LoadAsync();
                 IsCoreAvailable = true;
@@ -398,9 +430,24 @@ namespace lively
             }
         }
 
+        /// <summary>GetAutoPause; none from a daemon that was started before it existed.</summary>
+        private static async Task<IReadOnlyList<string>> GetAutoPauseAsync(ICoreClient core)
+        {
+            try
+            {
+                return await core.GetAutoPauseAsync();
+            }
+            catch (DBusErrorReplyException e) when (e.ErrorName == UnknownMethod)
+            {
+                Logger.Warn("lively-daemon has no GetAutoPause (restart it after an update): " + e.ErrorMessage);
+                return [];
+            }
+        }
+
         public void SetCoreUnavailable(string message)
         {
             IsCoreAvailable = false;
+            AutoPauseNote = null;
             settings.SetUnavailable();
             StatusMessage = message;
         }

@@ -85,6 +85,22 @@ namespace lively
             set { SetSetting(ref _showTrayIcon, value, s => s.ShowTrayIcon, (s, v) => s.ShowTrayIcon = v); }
         }
 
+        private bool _pauseOnBattery;
+        /// <summary>The PauseOnBattery setting: lively-daemon pauses the wallpapers while on battery.</summary>
+        public bool PauseOnBattery
+        {
+            get { return _pauseOnBattery; }
+            set { SetSetting(ref _pauseOnBattery, value, s => s.PauseOnBattery, (s, v) => s.PauseOnBattery = v); }
+        }
+
+        private bool _pauseInPowerSaver;
+        /// <summary>The PauseInPowerSaver setting: lively-daemon pauses the wallpapers in power-saver mode.</summary>
+        public bool PauseInPowerSaver
+        {
+            get { return _pauseInPowerSaver; }
+            set { SetSetting(ref _pauseInPowerSaver, value, s => s.PauseInPowerSaver, (s, v) => s.PauseInPowerSaver = v); }
+        }
+
         /// <summary>The library's <see cref="LibraryViewModel.WallpaperVolume"/>, 0-100: written after its debounce.</summary>
         public int WallpaperVolume
         {
@@ -150,6 +166,8 @@ namespace lively
                 Startup = s.Startup;
                 AnimatedPreviews = s.AnimatedPreviews;
                 ShowTrayIcon = s.ShowTrayIcon;
+                PauseOnBattery = s.PauseOnBattery;
+                PauseInPowerSaver = s.PauseInPowerSaver;
             }
             finally
             {

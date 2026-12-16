@@ -61,6 +61,24 @@
           </StackPanel>
         </Grid>
 
+        <TextBlock Classes="header" Text="Power"/>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24">
+          <StackPanel Spacing="2">
+            <TextBlock Text="Pause on battery"/>
+            <TextBlock Classes="description"
+                       Text="Pause every wallpaper while the computer runs on battery (UPower); they play again on mains power."/>
+          </StackPanel>
+          <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding PauseOnBattery}"/>
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24">
+          <StackPanel Spacing="2">
+            <TextBlock Text="Pause in power-saver mode"/>
+            <TextBlock Classes="description"
+                       Text="Pause every wallpaper while the power-saver power profile is active; they play again in the other profiles. Pause and Resume on the Library page and in the tray stay your own pause."/>
+          </StackPanel>
+          <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding PauseInPowerSaver}"/>
+        </Grid>
+
         <TextBlock Classes="header" Text="Library"/>
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24">
           <StackPanel Spacing="2">
