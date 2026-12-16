@@ -66,6 +66,22 @@ internal sealed class FakeUPower : FakeBusService, IUPowerHandler, IUPowerProper
         Connection.EmitUPowerPropertiesChanged(Path, onBattery: value);
     }
 
+    /// <summary>Changes OnBattery and sends PropertiesChanged that only names it as invalidated, without the value.</summary>
+    public void InvalidateOnBattery(bool value)
+    {
+        onBattery = value;
+        var writer = Connection.GetMessageWriter();
+        writer.WriteSignalHeader(
+            path: Path,
+            @interface: "org.freedesktop.DBus.Properties",
+            signature: "sa{sv}as",
+            member: "PropertiesChanged");
+        writer.WriteString(DBusPowerMonitor.UPowerName);
+        writer.WriteDictionary(new Dictionary<string, VariantValue>());
+        writer.WriteArray(new[] { "OnBattery" });
+        Connection.TrySendMessage(writer.CreateMessage());
+    }
+
     ValueTask IUPowerHandler.HandleGetPropertyAsync(IUPowerHandler.GetPropertyContext context) => context.Handle(this);
 
     ValueTask IUPowerHandler.HandleGetAllPropertiesAsync(IUPowerHandler.GetAllPropertiesContext context) => context.Handle(this);

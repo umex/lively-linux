@@ -83,8 +83,8 @@ namespace lively.Core.Power
             // The rules first, so that no change is missed between the first reads and the signals.
             foreach (var source in sources)
             {
-                matches.Add(await WatchOwnerAsync(source).ConfigureAwait(false));
-                matches.Add(await WatchPropertiesAsync(source).ConfigureAwait(false));
+                Keep(await WatchOwnerAsync(source).ConfigureAwait(false));
+                Keep(await WatchPropertiesAsync(source).ConfigureAwait(false));
             }
             // Started before the loop runs, which then owns the sources.
             foreach (var source in sources)
@@ -109,7 +109,13 @@ namespace lively.Core.Power
             {
                 await loop.ConfigureAwait(false);
             }
-            foreach (var match in matches)
+            IDisposable[] all;
+            lock (matches)
+            {
+                all = matches.ToArray();
+                matches.Clear();
+            }
+            foreach (var match in all)
             {
                 try
                 {
@@ -120,8 +126,23 @@ namespace lively.Core.Power
                     Logger.Debug("Power: removing a match rule failed: " + ex.Message);
                 }
             }
-            matches.Clear();
             disposing.Dispose();
+        }
+
+        /// <summary>Keeps a match rule for <see cref="DisposeAsync"/>; removes it again when that already ran.</summary>
+        /// <exception cref="ObjectDisposedException">Disposed during the start.</exception>
+        private void Keep(IDisposable match)
+        {
+            lock (matches)
+            {
+                if (Volatile.Read(ref disposed) == 0)
+                {
+                    matches.Add(match);
+                    return;
+                }
+            }
+            match.Dispose();
+            throw new ObjectDisposedException(GetType().FullName);
         }
 
         private static bool IsPowerSaver(VariantValue value) => value.GetString() == PowerSaverProfile;
@@ -204,19 +225,25 @@ namespace lively.Core.Power
             SetOwner(source, owner);
         }
 
-        /// <summary>Takes a new owner (or none) and reads the property from it.</summary>
+        /// <summary>Takes a new owner (or none) and reads the property from it; false until the read is done.</summary>
         private void SetOwner(Source source, string? owner)
         {
-            source.Generation++;
             source.Owner = owner;
             source.Value = false;
             if (owner == null)
             {
+                source.Generation++;
                 source.Pending = false;
                 return;
             }
+            Read(source, owner);
+        }
+
+        /// <summary>Reads the property from <paramref name="owner"/>; results of earlier reads are dropped from now on.</summary>
+        private void Read(Source source, string owner)
+        {
+            var gen = ++source.Generation;
             source.Pending = true;
-            var gen = source.Generation;
             _ = ReadAsync(source, owner, gen).ContinueWith(t => Post(t.Result), TaskScheduler.Default);
         }
 
@@ -235,8 +262,8 @@ namespace lively.Core.Power
             }
             else if (e.Invalidated.Contains(source.Property))
             {
-                // Changed without the new value: read it.
-                SetOwner(source, source.Owner);
+                // Changed without the new value: read it, keeping the old one meanwhile.
+                Read(source, source.Owner);
             }
         }
 
@@ -271,20 +298,21 @@ namespace lively.Core.Power
         }
 
         /// <summary>
-        /// Computes the state; before the start completed, completes it once every first read is done, after that
-        /// raises <see cref="Changed"/> on a change.
+        /// Computes the state once no read is on its way: a new owner's value, or a value that was invalidated, is not
+        /// known before its read, and the state does not change on a guess. The first time completes the start; after
+        /// that raises <see cref="Changed"/> on a change.
         /// </summary>
         private void Update()
         {
+            if (sources.Any(s => s.Pending))
+            {
+                return;
+            }
             var next = new PowerState(
                 battery.Owner != null && battery.Value,
                 profiles.Owner != null ? profiles.Value : hadessProfiles.Owner != null && hadessProfiles.Value);
             if (!ready.Task.IsCompleted)
             {
-                if (sources.Any(s => s.Pending))
-                {
-                    return;
-                }
                 foreach (var source in sources)
                 {
                     source.Seen = true;
