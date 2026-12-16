@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using lively.Core.Display;
 using lively.Core.Library;
 using lively.Core.Settings;
@@ -23,6 +24,7 @@ namespace lively.Core.Wallpapers
         private bool isShutdown;
         // Written with the gate held, read without it.
         private volatile bool isPaused;
+        private volatile ImmutableSortedSet<string> autoPauseReasons = ImmutableSortedSet.Create<string>(StringComparer.Ordinal);
         private volatile int volume;
 
         /// <param name="settings">
@@ -61,6 +63,8 @@ namespace lively.Core.Wallpapers
 
         public bool IsPaused => isPaused;
 
+        public IReadOnlySet<string> AutoPauseReasons => autoPauseReasons;
+
         public int Volume => volume;
 
         /// <summary>Copy of the layout as currently intended (also what the layout file holds).</summary>
@@ -74,6 +78,8 @@ namespace lively.Core.Wallpapers
         public event EventHandler<WallpaperErrorEventArgs>? WallpaperError;
 
         public event EventHandler<bool>? PausedChanged;
+
+        public event EventHandler<IReadOnlyList<string>>? AutoPauseChanged;
 
         public event EventHandler<WallpaperUpdatedEventArgs>? WallpaperUpdated;
 
@@ -240,22 +246,36 @@ namespace lively.Core.Wallpapers
                 {
                     return;
                 }
+                var wasSuspended = IsSuspended;
                 isPaused = paused;
                 Logger.Info(paused ? "Pausing the wallpapers." : "Resuming the wallpapers.");
-                ForEachPlayer(p =>
-                {
-                    if (paused)
-                    {
-                        p.Pause();
-                    }
-                    else
-                    {
-                        p.Play();
-                        // Players that loaded while paused have not been asked for a thumbnail yet.
-                        thumbnails?.Request(p);
-                    }
-                });
+                ApplySuspendedLocked(wasSuspended);
                 RaisePausedChanged(paused);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        public async Task SetAutoPauseReasonsAsync(IEnumerable<string> reasons)
+        {
+            ArgumentNullException.ThrowIfNull(reasons);
+            var next = ImmutableSortedSet.CreateRange(StringComparer.Ordinal, reasons);
+
+            await gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                ThrowIfShutdown();
+                if (next.SetEquals(autoPauseReasons))
+                {
+                    return;
+                }
+                var wasSuspended = IsSuspended;
+                autoPauseReasons = next;
+                Logger.Debug(next.Count == 0 ? "No automatic pause reason." : "Automatic pause reasons: " + string.Join(", ", next) + ".");
+                ApplySuspendedLocked(wasSuspended);
+                RaiseAutoPauseChanged(next.ToArray());
             }
             finally
             {
@@ -348,7 +368,7 @@ namespace lively.Core.Wallpapers
             }
 
             IWallpaperPlayer? player = null;
-            var paused = isPaused;
+            var paused = IsSuspended;
             try
             {
                 player = playerFactory.Create(model, display, new PlaybackState(volume, paused));
@@ -581,6 +601,35 @@ namespace lively.Core.Wallpapers
 
         #region helpers
 
+        /// <summary>True while the players are to be suspended: the user's pause or any automatic reason.</summary>
+        private bool IsSuspended => isPaused || autoPauseReasons.Count > 0;
+
+        /// <summary>
+        /// With the gate held, after the user's pause or the automatic reasons changed: suspends or resumes every
+        /// player when <see cref="IsSuspended"/> differs from <paramref name="wasSuspended"/>.
+        /// </summary>
+        private void ApplySuspendedLocked(bool wasSuspended)
+        {
+            var suspended = IsSuspended;
+            if (suspended == wasSuspended)
+            {
+                return;
+            }
+            ForEachPlayer(p =>
+            {
+                if (suspended)
+                {
+                    p.Pause();
+                }
+                else
+                {
+                    p.Play();
+                    // Players that loaded while paused have not been asked for a thumbnail yet.
+                    thumbnails?.Request(p);
+                }
+            });
+        }
+
         private void ThrowIfShutdown()
         {
             ObjectDisposedException.ThrowIf(isShutdown, this);
@@ -715,6 +764,18 @@ namespace lively.Core.Wallpapers
             catch (Exception e)
             {
                 Logger.Error("PausedChanged handler failed: " + e);
+            }
+        }
+
+        private void RaiseAutoPauseChanged(IReadOnlyList<string> reasons)
+        {
+            try
+            {
+                AutoPauseChanged?.Invoke(this, reasons);
+            }
+            catch (Exception e)
+            {
+                Logger.Error("AutoPauseChanged handler failed: " + e);
             }
         }
 

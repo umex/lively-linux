@@ -553,6 +553,90 @@ public sealed class WallpaperServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task AutoPauseReason_PausesThePlayers_WithoutTheUsersPause()
+    {
+        var service = CreateService(new MemoryLayoutStore());
+        var paused = new ConcurrentQueue<bool>();
+        service.PausedChanged += (_, p) => paused.Enqueue(p);
+        await service.SetWallpaperAsync(Model(rain), Display("DP-1"));
+        await service.SetWallpaperAsync(Model(waves), Display("DP-2"));
+
+        await service.SetAutoPauseReasonsAsync(["battery"]);
+
+        Assert.All(factory.Created, p => Assert.IsType<LivelySuspendCmd>(Assert.Single(p.Sent)));
+        Assert.Equal(["battery"], service.AutoPauseReasons);
+        Assert.False(service.IsPaused);
+        Assert.Empty(paused);
+
+        await service.SetAutoPauseReasonsAsync([]);
+
+        Assert.All(factory.Created, p => Assert.IsType<LivelyResumeCmd>(p.Sent.Last()));
+        Assert.Empty(service.AutoPauseReasons);
+        Assert.Empty(paused);
+    }
+
+    [Fact]
+    public async Task UserAndAutoPause_ResumeOnlyWhenBothAreOver()
+    {
+        var service = CreateService(new MemoryLayoutStore());
+        await service.SetWallpaperAsync(Model(rain), Display("DP-1"));
+        var player = factory.Created[0];
+
+        await service.SetAutoPauseReasonsAsync(["power-saver"]);
+        await service.SetPausedAsync(true);
+        await service.SetAutoPauseReasonsAsync(["battery", "power-saver"]);
+        await service.SetAutoPauseReasonsAsync([]);
+
+        // Suspended once; the user's pause still holds.
+        Assert.IsType<LivelySuspendCmd>(Assert.Single(player.SentSnapshot()));
+        Assert.True(service.IsPaused);
+
+        await service.SetPausedAsync(false);
+
+        Assert.Equal([typeof(LivelySuspendCmd), typeof(LivelyResumeCmd)], player.SentSnapshot().Select(m => m.GetType()));
+
+        // The other way round: the reason outlives the user's pause.
+        await service.SetPausedAsync(true);
+        await service.SetAutoPauseReasonsAsync(["battery"]);
+        await service.SetPausedAsync(false);
+        Assert.IsType<LivelySuspendCmd>(player.SentSnapshot().Last());
+        Assert.Equal(3, player.SentSnapshot().Length);
+
+        await service.SetAutoPauseReasonsAsync([]);
+        Assert.IsType<LivelyResumeCmd>(player.SentSnapshot().Last());
+        Assert.Equal(4, player.SentSnapshot().Length);
+    }
+
+    [Fact]
+    public async Task SetWallpaper_WhileAutoPaused_NewPlayerIsPaused()
+    {
+        var service = CreateService(new MemoryLayoutStore());
+        await service.SetAutoPauseReasonsAsync(["battery"]);
+
+        await service.SetWallpaperAsync(Model(rain), Display("DP-1"));
+
+        var player = Assert.Single(factory.Created);
+        Assert.Equal(new PlaybackState(0, true), player.State);
+        Assert.IsType<LivelySuspendCmd>(Assert.Single(player.Sent));
+    }
+
+    [Fact]
+    public async Task AutoPauseChanged_IsRaisedOnlyOnAChange_Sorted()
+    {
+        var service = CreateService(new MemoryLayoutStore());
+        var raised = new ConcurrentQueue<string[]>();
+        service.AutoPauseChanged += (_, reasons) => raised.Enqueue(reasons.ToArray());
+
+        await service.SetAutoPauseReasonsAsync(["power-saver", "battery"]);
+        await service.SetAutoPauseReasonsAsync(["battery", "power-saver", "battery"]); // the same set
+        await service.SetAutoPauseReasonsAsync(["battery"]);
+        await service.SetAutoPauseReasonsAsync([]);
+        await service.SetAutoPauseReasonsAsync([]);
+
+        Assert.Equal([["battery", "power-saver"], ["battery"], []], raised);
+    }
+
+    [Fact]
     public async Task SetVolume_AppliesToRunningAndNewPlayers()
     {
         var service = CreateService(new MemoryLayoutStore());
@@ -624,6 +708,7 @@ public sealed class WallpaperServiceTests : IDisposable
         await service.ShutdownAsync();
 
         await Assert.ThrowsAsync<ObjectDisposedException>(() => service.SetPausedAsync(true));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => service.SetAutoPauseReasonsAsync(["battery"]));
         await Assert.ThrowsAsync<ObjectDisposedException>(() => service.SetVolumeAsync(10));
     }
 
