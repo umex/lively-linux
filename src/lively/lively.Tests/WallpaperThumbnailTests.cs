@@ -297,6 +297,23 @@ public sealed class WallpaperThumbnailTests : IDisposable
     }
 
     [Fact]
+    public async Task WhileAutoPaused_TheRequestWaitsForTheResumeOfBothPauses()
+    {
+        var folder = Wallpaper(library, "page");
+        var service = CreateService();
+        await service.SetAutoPauseReasonsAsync(["power-saver"]);
+        await service.SetWallpaperAsync(Model(folder), Display("DP-1"));
+        var player = factory.Created[0];
+        await service.SetPausedAsync(true);
+
+        await service.SetAutoPauseReasonsAsync([]);
+        Assert.Empty(Requests(player));
+
+        await service.SetPausedAsync(false);
+        Assert.Single(Requests(player));
+    }
+
+    [Fact]
     public async Task FailedRequest_IsNotRepeatedOnResume()
     {
         var folder = Wallpaper(library, "page");

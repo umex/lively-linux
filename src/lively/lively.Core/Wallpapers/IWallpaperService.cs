@@ -49,14 +49,23 @@ namespace lively.Core.Wallpapers
     /// <remarks>
     /// Events are raised while the service's internal lock is held, so handlers must not wait on calls
     /// into the service. Pause and volume apply to every running player and to players started later.
+    /// The players are suspended while the user paused them (<see cref="IsPaused"/>) or any automatic pause reason
+    /// is active (<see cref="AutoPauseReasons"/>); the two are kept apart, so that a user's pause outlives the
+    /// reasons and the reasons never change <see cref="IsPaused"/>.
     /// </remarks>
     public interface IWallpaperService
     {
         /// <summary>Snapshot of the running players.</summary>
         IReadOnlyList<IWallpaperPlayer> Wallpapers { get; }
 
-        /// <summary>True while the wallpapers are paused (suspended).</summary>
+        /// <summary>True while the user has the wallpapers paused (<see cref="SetPausedAsync"/>).</summary>
         bool IsPaused { get; }
+
+        /// <summary>
+        /// The automatic pause reasons that are active, such as <c>battery</c> or <c>power-saver</c>; empty when none
+        /// is. A snapshot, sorted by ordinal comparison.
+        /// </summary>
+        IReadOnlySet<string> AutoPauseReasons { get; }
 
         /// <summary>Volume of the wallpapers, 0-100.</summary>
         int Volume { get; }
@@ -100,9 +109,19 @@ namespace lively.Core.Wallpapers
         /// <summary>Starts the layout's wallpapers on the displays that are present and not running one.</summary>
         Task RestoreWallpaperAsync(CancellationToken ct = default);
 
-        /// <summary>Pauses or resumes every running wallpaper; wallpapers started later follow the state.</summary>
+        /// <summary>
+        /// Sets the user's pause. The wallpapers are suspended while it or an automatic reason is active, and resumed
+        /// when neither is; wallpapers started later follow.
+        /// </summary>
         /// <exception cref="ObjectDisposedException">The service has been shut down.</exception>
         Task SetPausedAsync(bool paused);
+
+        /// <summary>
+        /// Replaces the automatic pause reasons (<see cref="AutoPauseReasons"/>); none resumes the wallpapers unless the
+        /// user paused them.
+        /// </summary>
+        /// <exception cref="ObjectDisposedException">The service has been shut down.</exception>
+        Task SetAutoPauseReasonsAsync(IEnumerable<string> reasons);
 
         /// <summary>Sets the volume of every running wallpaper and of those started later.</summary>
         /// <param name="volume">Clamped to 0-100.</param>
@@ -121,6 +140,12 @@ namespace lively.Core.Wallpapers
         /// service's lock held like the other events, so handlers must not call back into the service.
         /// </summary>
         event EventHandler<bool>? PausedChanged;
+
+        /// <summary>
+        /// <see cref="AutoPauseReasons"/> changed; the argument is the new set, sorted. Raised only on a change, with the
+        /// service's lock held like the other events.
+        /// </summary>
+        event EventHandler<IReadOnlyList<string>>? AutoPauseChanged;
 
         /// <summary>
         /// A wallpaper folder's LivelyInfo.json changed, for now only when a web wallpaper got its thumbnail.

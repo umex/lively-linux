@@ -5,14 +5,15 @@ using lively.Models;
 namespace lively.Tests.Fakes;
 
 /// <summary>
-/// An <see cref="IWallpaperService"/> with no players behind it: tests set the running wallpapers and the paused state
-/// and raise the events; the calls the tray makes are counted.
+/// An <see cref="IWallpaperService"/> with no players behind it: tests set the running wallpapers, the paused state and
+/// the automatic pause reasons and raise the events; the calls the tray makes are counted.
 /// </summary>
 internal sealed class FakeWallpaperService : IWallpaperService
 {
     private readonly object gate = new();
     private readonly List<IWallpaperPlayer> wallpapers = [];
     private volatile bool paused;
+    private IReadOnlySet<string> autoPauseReasons = new SortedSet<string>(StringComparer.Ordinal);
     private int closeAllCalls;
     private readonly List<bool> setPausedCalls = [];
 
@@ -28,6 +29,17 @@ internal sealed class FakeWallpaperService : IWallpaperService
     }
 
     public bool IsPaused => paused;
+
+    public IReadOnlySet<string> AutoPauseReasons
+    {
+        get
+        {
+            lock (gate)
+            {
+                return autoPauseReasons;
+            }
+        }
+    }
 
     public int Volume => 0;
 
@@ -49,6 +61,8 @@ internal sealed class FakeWallpaperService : IWallpaperService
     public event EventHandler<WallpaperErrorEventArgs>? WallpaperError { add { } remove { } }
 
     public event EventHandler<bool>? PausedChanged;
+
+    public event EventHandler<IReadOnlyList<string>>? AutoPauseChanged;
 
     public event EventHandler<WallpaperUpdatedEventArgs>? WallpaperUpdated { add { } remove { } }
 
@@ -76,6 +90,22 @@ internal sealed class FakeWallpaperService : IWallpaperService
             paused = value;
             PausedChanged?.Invoke(this, value);
         }
+    }
+
+    /// <summary>Sets the automatic pause reasons and raises AutoPauseChanged on a change, with the lock held.</summary>
+    public Task SetAutoPauseReasonsAsync(IEnumerable<string> reasons)
+    {
+        var next = new SortedSet<string>(reasons, StringComparer.Ordinal);
+        lock (gate)
+        {
+            if (next.SetEquals(autoPauseReasons))
+            {
+                return Task.CompletedTask;
+            }
+            autoPauseReasons = next;
+            AutoPauseChanged?.Invoke(this, next.ToArray());
+        }
+        return Task.CompletedTask;
     }
 
     public Task SetPausedAsync(bool value)
