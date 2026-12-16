@@ -272,36 +272,62 @@ public sealed class TrayIconTests : IAsyncLifetime
     {
         await StartWatcherAsync();
         await StartTrayAsync();
-        wallpapers.Run("DP-1");
         var menu = Menu(tray.ItemName!);
         var item = Item(tray.ItemName!);
         var toolTips = 0;
-        var updates = 0;
+        var updates = new ConcurrentQueue<(int Id, string? Label)>();
         using var a = await item.WatchNewToolTipAsync(() => Interlocked.Increment(ref toolTips), emitOnCapturedContext: false);
-        using var b = await menu.WatchItemsPropertiesUpdatedAsync(_ => Interlocked.Increment(ref updates), emitOnCapturedContext: false);
+        using var b = await menu.WatchItemsPropertiesUpdatedAsync(u =>
+        {
+            foreach (var (id, properties) in u.UpdatedProps)
+            {
+                updates.Enqueue((id, TrayMenuTests.Label(properties)));
+            }
+        }, emitOnCapturedContext: false);
+        // Each change is only queued, and a refresh sends what differs from what was sent last. Subscribed before the
+        // wallpaper runs, so its refresh is seen and over before the steps under test.
+        wallpapers.Run("DP-1");
+        await WaitForToolTipAsync(1, "Wallpapers playing");
+        await Wait.UntilAsync(() => updates.Contains((TrayMenu.CloseAllId, "Close all wallpapers")), "Close all enabled");
 
         await wallpapers.SetAutoPauseReasonsAsync(["battery", "power-saver"]);
 
-        await Wait.UntilAsync(() => Volatile.Read(ref toolTips) == 1, "NewToolTip");
-        Assert.Equal("Paused: on battery, power saver", (await item.GetToolTipAsync()).Item4);
+        await WaitForToolTipAsync(2, "Paused: on battery, power saver");
         // The menu still offers the user's pause.
         Assert.Equal("Pause wallpapers", (await menu.GetPropertyAsync(TrayMenu.PauseId, "label")).GetString());
 
         wallpapers.SetPaused(true);
-        await Wait.UntilAsync(() => Volatile.Read(ref toolTips) == 2, "NewToolTip for the user's pause");
-        Assert.Equal("Wallpapers paused", (await item.GetToolTipAsync()).Item4);
+        await WaitForToolTipAsync(3, "Wallpapers paused");
+        // The pause's refresh is over before the resume; else both could be read at once, with nothing to send.
+        await Wait.UntilAsync(() => updates.Contains((TrayMenu.PauseId, "Resume wallpapers")), "the pause entry relabelled");
 
         // A reason that ends while the user's pause holds leaves the tooltip as it is.
         await wallpapers.SetAutoPauseReasonsAsync(["power-saver"]);
         wallpapers.SetPaused(false);
-        await Wait.UntilAsync(() => Volatile.Read(ref toolTips) == 3, "NewToolTip after the user resumed");
-        Assert.Equal("Paused: power saver", (await item.GetToolTipAsync()).Item4);
+        await WaitForToolTipAsync(4, "Paused: power saver");
+        await Wait.UntilAsync(() => updates.Contains((TrayMenu.PauseId, "Pause wallpapers")), "the pause entry relabelled back");
 
         await wallpapers.SetAutoPauseReasonsAsync([]);
-        await Wait.UntilAsync(() => Volatile.Read(ref toolTips) == 4, "NewToolTip when no reason is left");
-        Assert.Equal("Wallpapers playing", (await item.GetToolTipAsync()).Item4);
-        // Only the user's pause and resume relabelled the menu.
-        Assert.Equal(2, Volatile.Read(ref updates));
+        await WaitForToolTipAsync(5, "Wallpapers playing");
+        // Only the running wallpaper, then the user's pause and resume changed the menu. Each refresh sends its menu
+        // changes before its NewToolTip, so the last one's would be in by now.
+        Assert.Equal(
+            [(TrayMenu.CloseAllId, "Close all wallpapers"), (TrayMenu.PauseId, "Resume wallpapers"), (TrayMenu.PauseId, "Pause wallpapers")],
+            updates);
+
+        async Task WaitForToolTipAsync(int count, string text)
+        {
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            string? last = null;
+            while (Volatile.Read(ref toolTips) < count || (last = (await item.GetToolTipAsync()).Item4) != text)
+            {
+                if (DateTime.UtcNow > deadline)
+                {
+                    Assert.Fail($"Timed out: NewToolTip {count} with \"{text}\" ({Volatile.Read(ref toolTips)} sent, tooltip \"{last}\")");
+                }
+                await Task.Delay(20);
+            }
+        }
     }
 
     [DBusFact]
