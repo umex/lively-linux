@@ -56,6 +56,7 @@ namespace lively.Core.DBus
             wallpaperService.WallpaperChanged += OnWallpaperChanged;
             wallpaperService.WallpaperError += OnWallpaperError;
             wallpaperService.PausedChanged += OnPausedChanged;
+            wallpaperService.AutoPauseChanged += OnAutoPauseChanged;
             wallpaperService.WallpaperUpdated += OnWallpaperUpdated;
             propertiesService.Changed += OnPropertiesChanged;
             displayManager.DisplaysChanged += OnDisplaysChanged;
@@ -73,6 +74,7 @@ namespace lively.Core.DBus
             wallpaperService.WallpaperChanged -= OnWallpaperChanged;
             wallpaperService.WallpaperError -= OnWallpaperError;
             wallpaperService.PausedChanged -= OnPausedChanged;
+            wallpaperService.AutoPauseChanged -= OnAutoPauseChanged;
             wallpaperService.WallpaperUpdated -= OnWallpaperUpdated;
             propertiesService.Changed -= OnPropertiesChanged;
             displayManager.DisplaysChanged -= OnDisplaysChanged;
@@ -169,6 +171,11 @@ namespace lively.Core.DBus
         public ValueTask<bool> GetPausedAsync()
         {
             return ValueTask.FromResult(wallpaperService.IsPaused);
+        }
+
+        public ValueTask<string[]> GetAutoPauseAsync()
+        {
+            return ValueTask.FromResult(wallpaperService.AutoPauseReasons.Order(StringComparer.Ordinal).ToArray());
         }
 
         public async ValueTask<string> ImportVideoAsync(string path)
@@ -364,6 +371,11 @@ namespace lively.Core.DBus
         private void OnPausedChanged(object? sender, bool paused)
         {
             Connection.EmitPausedChanged(Path, paused);
+        }
+
+        private void OnAutoPauseChanged(object? sender, IReadOnlyList<string> reasons)
+        {
+            Connection.EmitAutoPauseChanged(Path, reasons.ToArray());
         }
 
         private void OnWallpaperUpdated(object? sender, WallpaperUpdatedEventArgs e)
