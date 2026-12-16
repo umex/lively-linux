@@ -23,9 +23,9 @@ namespace lively.Core.Tray
     /// again. Without a watcher the icon waits for one, and the daemon runs as usual.
     /// </para>
     /// <para>
-    /// Showing, hiding and registering run one at a time. Pause and wallpaper changes (raised with the wallpaper
-    /// service's lock held) are only queued; the menu then sends ItemsPropertiesUpdated for the entries that changed,
-    /// and the item NewToolTip when its description changed.
+    /// Showing, hiding and registering run one at a time. Pause, automatic pause and wallpaper changes (raised with the
+    /// wallpaper service's lock held) are only queued; the menu then sends ItemsPropertiesUpdated for the entries that
+    /// changed, and the item NewToolTip when its description changed.
     /// </para>
     /// </remarks>
     public sealed class TrayIcon : IAsyncDisposable, ITrayActions
@@ -124,6 +124,7 @@ namespace lively.Core.Tray
             settings.SettingsChanged += OnSettingsChanged;
             wanted = settings.Settings.ShowTrayIcon;
             wallpapers.PausedChanged += OnPausedChanged;
+            wallpapers.AutoPauseChanged += OnAutoPauseChanged;
             wallpapers.WallpaperChanged += OnWallpaperChanged;
             if (!wanted)
             {
@@ -142,6 +143,7 @@ namespace lively.Core.Tray
             }
             settings.SettingsChanged -= OnSettingsChanged;
             wallpapers.PausedChanged -= OnPausedChanged;
+            wallpapers.AutoPauseChanged -= OnAutoPauseChanged;
             wallpapers.WallpaperChanged -= OnWallpaperChanged;
             disposing.Cancel();
             if (watchLoop != null)
@@ -171,7 +173,8 @@ namespace lively.Core.Tray
 
         #region ITrayActions
 
-        public TrayMenuState State => new(wallpapers.IsPaused, wallpapers.Wallpapers.Count > 0);
+        public TrayMenuState State => new(wallpapers.IsPaused, wallpapers.Wallpapers.Count > 0,
+            StatusNotifierItemHandler.AutoPauseText(wallpapers.AutoPauseReasons));
 
         void ITrayActions.ProvideActivationToken(string token) => Volatile.Write(ref activationToken, token);
 
@@ -199,6 +202,9 @@ namespace lively.Core.Tray
 
         /// <summary>Raised with the wallpaper service's lock held: only queues.</summary>
         private void OnPausedChanged(object? sender, bool paused) => ThreadPool.QueueUserWorkItem(_ => Refresh());
+
+        /// <summary>Raised with the wallpaper service's lock held: only queues.</summary>
+        private void OnAutoPauseChanged(object? sender, IReadOnlyList<string> reasons) => ThreadPool.QueueUserWorkItem(_ => Refresh());
 
         /// <summary>Raised with the wallpaper service's lock held: only queues.</summary>
         private void OnWallpaperChanged(object? sender, WallpaperChangedEventArgs e) => ThreadPool.QueueUserWorkItem(_ => Refresh());

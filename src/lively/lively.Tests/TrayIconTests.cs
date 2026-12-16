@@ -268,6 +268,43 @@ public sealed class TrayIconTests : IAsyncLifetime
     }
 
     [DBusFact]
+    public async Task AutoPauseChanged_UpdatesTheToolTip_TheUsersPauseComesFirst()
+    {
+        await StartWatcherAsync();
+        await StartTrayAsync();
+        wallpapers.Run("DP-1");
+        var menu = Menu(tray.ItemName!);
+        var item = Item(tray.ItemName!);
+        var toolTips = 0;
+        var updates = 0;
+        using var a = await item.WatchNewToolTipAsync(() => Interlocked.Increment(ref toolTips), emitOnCapturedContext: false);
+        using var b = await menu.WatchItemsPropertiesUpdatedAsync(_ => Interlocked.Increment(ref updates), emitOnCapturedContext: false);
+
+        await wallpapers.SetAutoPauseReasonsAsync(["battery", "power-saver"]);
+
+        await Wait.UntilAsync(() => Volatile.Read(ref toolTips) == 1, "NewToolTip");
+        Assert.Equal("Paused: on battery, power saver", (await item.GetToolTipAsync()).Item4);
+        // The menu still offers the user's pause.
+        Assert.Equal("Pause wallpapers", (await menu.GetPropertyAsync(TrayMenu.PauseId, "label")).GetString());
+
+        wallpapers.SetPaused(true);
+        await Wait.UntilAsync(() => Volatile.Read(ref toolTips) == 2, "NewToolTip for the user's pause");
+        Assert.Equal("Wallpapers paused", (await item.GetToolTipAsync()).Item4);
+
+        // A reason that ends while the user's pause holds leaves the tooltip as it is.
+        await wallpapers.SetAutoPauseReasonsAsync(["power-saver"]);
+        wallpapers.SetPaused(false);
+        await Wait.UntilAsync(() => Volatile.Read(ref toolTips) == 3, "NewToolTip after the user resumed");
+        Assert.Equal("Paused: power saver", (await item.GetToolTipAsync()).Item4);
+
+        await wallpapers.SetAutoPauseReasonsAsync([]);
+        await Wait.UntilAsync(() => Volatile.Read(ref toolTips) == 4, "NewToolTip when no reason is left");
+        Assert.Equal("Wallpapers playing", (await item.GetToolTipAsync()).Item4);
+        // Only the user's pause and resume relabelled the menu.
+        Assert.Equal(2, Volatile.Read(ref updates));
+    }
+
+    [DBusFact]
     public async Task WallpaperChanged_EnablesCloseAll()
     {
         await StartWatcherAsync();
