@@ -30,6 +30,11 @@
     <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.kde.StatusNotifierWatcher.xml" Link="Fakes\org.kde.StatusNotifierWatcher.xml" DBusGeneratorMode="Handler" Namespace="lively.Tests.Fakes.Tray" Visibility="internal" />
     <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.kde.StatusNotifierItem.xml" Link="Fakes\org.kde.StatusNotifierItem.xml" DBusGeneratorMode="Proxy" Namespace="lively.Tests.Fakes.Tray" Visibility="internal" />
     <AdditionalFiles Include="..\lively.Ipc\dbus-xml\com.canonical.dbusmenu.xml" Link="Fakes\com.canonical.dbusmenu.xml" DBusGeneratorMode="Proxy" Namespace="lively.Tests.Fakes.Tray" Visibility="internal" />
+    <!-- The fake UPower and power-profiles services of PowerMonitorTests; the two profile interfaces have the same short
+         name, so each has a namespace of its own. -->
+    <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.freedesktop.UPower.xml" Link="Fakes\org.freedesktop.UPower.xml" DBusGeneratorMode="Handler" Namespace="lively.Tests.Fakes.Power" Visibility="internal" />
+    <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.freedesktop.UPower.PowerProfiles.xml" Link="Fakes\org.freedesktop.UPower.PowerProfiles.xml" DBusGeneratorMode="Handler" Namespace="lively.Tests.Fakes.Power" Visibility="internal" />
+    <AdditionalFiles Include="..\lively.Ipc\dbus-xml\net.hadess.PowerProfiles.xml" Link="Fakes\net.hadess.PowerProfiles.xml" DBusGeneratorMode="Handler" Namespace="lively.Tests.Fakes.Power.Hadess" Visibility="internal" />
     <!-- The fake UI of UiLauncherTests. -->
     <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.freedesktop.Application.xml" Link="Fakes\org.freedesktop.Application.xml" DBusGeneratorMode="Handler" Namespace="lively.Tests.Fakes.FreeDesktop" Visibility="internal" />
   </ItemGroup>

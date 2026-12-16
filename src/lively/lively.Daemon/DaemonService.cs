@@ -3,6 +3,7 @@ using lively.Core.DBus;
 using lively.Core.Display;
 using lively.Core.Library;
 using lively.Core.NowPlaying;
+using lively.Core.Power;
 using lively.Core.Settings;
 using lively.Core.Tray;
 using lively.Core.Wallpapers;
@@ -14,8 +15,8 @@ namespace lively.Daemon
 {
     /// <summary>
     /// Connects to the session bus, publishes the core as <see cref="Constants.DBus.DaemonBusName"/>,
-    /// starts display watching, the now-playing service and the tray icon, and restores the saved wallpapers. Stopping
-    /// closes every player.
+    /// starts display watching, the now-playing service, the tray icon and the power rules (on the system bus), and
+    /// restores the saved wallpapers. Stopping closes every player.
     /// Keeps the login autostart entry in line with <see cref="SettingsModel.Startup"/>.
     /// </summary>
     public sealed class DaemonService : IHostedService
@@ -34,9 +35,16 @@ namespace lively.Daemon
         private readonly WallpaperPropertiesService propertiesService;
         private readonly NowPlayingService nowPlaying;
         private readonly CancellationTokenSource stopping = new();
+        /// <summary>How long the restore waits for the power rules' first state.</summary>
+        private static readonly TimeSpan PowerStartWait = TimeSpan.FromSeconds(10);
         private DBusConnection? connection;
         private CoreDBusServer? server;
         private TrayIcon? tray;
+        // Set by the power rules' start in the background.
+        private volatile DBusConnection? systemBus;
+        private volatile DBusPowerMonitor? powerMonitor;
+        private volatile PowerPauseRules? powerRules;
+        private Task powerTask = Task.CompletedTask;
         private Task? restoreTask;
         // Settings change on D-Bus handler threads; one writer at a time.
         private readonly object autostartLock = new();
@@ -123,6 +131,9 @@ namespace lively.Daemon
                 Logger.Error("Starting the tray icon failed: " + e);
             }
 
+            // In the background: the system bus must not hold up the start. The restore waits for it (see RestoreAsync).
+            powerTask = Task.Run(StartPowerRulesAsync);
+
             settingsService.SettingsChanged += OnSettingsChanged;
             ApplyAutostart(settingsService.Settings.Startup);
 
@@ -160,6 +171,7 @@ namespace lively.Daemon
             {
                 await restoreTask.ConfigureAwait(false);
             }
+            await StopPowerRulesAsync().ConfigureAwait(false);
             try
             {
                 await wallpaperService.ShutdownAsync().ConfigureAwait(false);
@@ -178,11 +190,88 @@ namespace lively.Daemon
             }
             await server.DisposeAsync().ConfigureAwait(false);
             connection?.Dispose();
+            systemBus?.Dispose();
             Logger.Info("Stopped.");
+        }
+
+        /// <summary>
+        /// Connects to the system bus and starts the power monitor and rules; never throws. Without a system bus the
+        /// daemon runs without power rules.
+        /// </summary>
+        private async Task StartPowerRulesAsync()
+        {
+            var address = DBusAddress.System;
+            if (string.IsNullOrEmpty(address))
+            {
+                Logger.Warn("No D-Bus system bus address: no power rules (pause on battery, pause in power-saver mode).");
+                return;
+            }
+            var bus = new DBusConnection(address);
+            try
+            {
+                await bus.ConnectAsync().ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is DBusExceptionBase or IOException or System.Net.Sockets.SocketException)
+            {
+                bus.Dispose();
+                Logger.Warn($"Cannot connect to the system bus {address}: {e.Message}. No power rules (pause on battery, pause in power-saver mode).");
+                return;
+            }
+            if (stopping.IsCancellationRequested)
+            {
+                bus.Dispose();
+                return;
+            }
+            systemBus = bus;
+            var monitor = new DBusPowerMonitor(bus);
+            var rules = new PowerPauseRules(wallpaperService, settingsService, monitor);
+            powerMonitor = monitor;
+            powerRules = rules;
+            try
+            {
+                await monitor.StartAsync().ConfigureAwait(false);
+                await rules.StartAsync().ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is OperationCanceledException && stopping.IsCancellationRequested)
+            {
+            }
+            catch (Exception e)
+            {
+                Logger.Error("Starting the power rules failed: " + e);
+            }
+        }
+
+        /// <summary>Stops the power rules before the wallpapers close, so that they do not pause or resume them.</summary>
+        private async Task StopPowerRulesAsync()
+        {
+            try
+            {
+                if (powerMonitor is { } waiting)
+                {
+                    // Ends a start that still waits for the bus.
+                    await waiting.DisposeAsync().ConfigureAwait(false);
+                }
+                await powerTask.ConfigureAwait(false);
+                if (powerRules is { } rules)
+                {
+                    await rules.DisposeAsync().ConfigureAwait(false);
+                }
+                if (powerMonitor is { } monitor)
+                {
+                    await monitor.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Error("Stopping the power rules failed: " + e);
+            }
         }
 
         private async Task RestoreAsync()
         {
+            // The first power state, so that wallpapers start paused when a power rule applies. Bounded: a hung system
+            // bus must not keep the wallpapers away (they are then paused when the rules apply).
+            await Task.WhenAny(powerTask, Task.Delay(PowerStartWait, stopping.Token)).ConfigureAwait(false);
             try
             {
                 await wallpaperService.RestoreWallpaperAsync(stopping.Token).ConfigureAwait(false);
