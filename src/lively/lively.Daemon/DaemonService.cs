@@ -190,7 +190,6 @@ namespace lively.Daemon
             }
             await server.DisposeAsync().ConfigureAwait(false);
             connection?.Dispose();
-            systemBus?.Dispose();
             Logger.Info("Stopped.");
         }
 
@@ -206,23 +205,21 @@ namespace lively.Daemon
                 Logger.Warn("No D-Bus system bus address: no power rules (pause on battery, pause in power-saver mode).");
                 return;
             }
-            var bus = new DBusConnection(address);
+            // Set first, so that stopping can end a connect or call that hangs.
+            var bus = systemBus = new DBusConnection(address);
             try
             {
                 await bus.ConnectAsync().ConfigureAwait(false);
             }
-            catch (Exception e) when (e is DBusExceptionBase or IOException or System.Net.Sockets.SocketException)
+            catch (Exception e) when (e is DBusExceptionBase or IOException or System.Net.Sockets.SocketException && !stopping.IsCancellationRequested)
             {
-                bus.Dispose();
                 Logger.Warn($"Cannot connect to the system bus {address}: {e.Message}. No power rules (pause on battery, pause in power-saver mode).");
                 return;
             }
-            if (stopping.IsCancellationRequested)
+            catch (Exception) when (stopping.IsCancellationRequested)
             {
-                bus.Dispose();
                 return;
             }
-            systemBus = bus;
             var monitor = new DBusPowerMonitor(bus);
             var rules = new PowerPauseRules(wallpaperService, settingsService, monitor);
             powerMonitor = monitor;
@@ -232,7 +229,7 @@ namespace lively.Daemon
                 await monitor.StartAsync().ConfigureAwait(false);
                 await rules.StartAsync().ConfigureAwait(false);
             }
-            catch (Exception e) when (e is OperationCanceledException && stopping.IsCancellationRequested)
+            catch (Exception) when (stopping.IsCancellationRequested)
             {
             }
             catch (Exception e)
@@ -246,11 +243,12 @@ namespace lively.Daemon
         {
             try
             {
+                // Ends a start that still waits: the monitor's first state, or a connect or call on a hung bus.
                 if (powerMonitor is { } waiting)
                 {
-                    // Ends a start that still waits for the bus.
                     await waiting.DisposeAsync().ConfigureAwait(false);
                 }
+                systemBus?.Dispose();
                 await powerTask.ConfigureAwait(false);
                 if (powerRules is { } rules)
                 {
