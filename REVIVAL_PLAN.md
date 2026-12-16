@@ -678,9 +678,30 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#power-rules)):
   during the start), the rules (settings
   × state, a setting switched while on battery, both reasons), the settings defaults, D-Bus, the
   tooltip and the two pages.
-- Left for later: a lost system bus connection is not reconnected (the reasons stay as they were
-  until the daemon restarts); on a laptop the battery rule has only been tested against a fake
-  UPower.
+- Left for later (the last four items take in findings from the review of PR 14, deferred on
+  2026-12-16):
+  - On a laptop the battery rule has only been tested against a fake UPower.
+  - A lost system bus connection is not noticed, logged or reconnected. The match callbacks in
+    `DBusPowerMonitor.cs` ignore the closed-connection case, and the reasons stay as they were.
+    Wallpapers paused by a rule then stay paused, because Resume does not clear a rule; only turning
+    the setting off or restarting the daemon helps. A fix could watch the connection's
+    `DisconnectedAsync`, clear the reasons and log it.
+  - A `NameOwnerChanged` that says a name left is dropped when it comes during the first
+    `GetNameOwner`. `OnOwnerChanged` returns early when the new owner equals `source.Owner`, which
+    is still null then. The stale lookup reply is then taken, so the dead owner is kept and the value
+    is false; for the profiles source the `net.hadess` fallback is not used until the name gets a new
+    owner. A fix: while the lookup is pending, treat every `NameOwnerChanged` as newer. It needs the
+    service to exit within milliseconds of the daemon's start; power-profiles-daemon and tuned-ppd
+    own both profile names on one connection.
+  - A failed or timed-out `GetNameOwner` or `Properties.Get` (5 s, `CallTimeout`) is not retried.
+    The source stays false until the next `PropertiesChanged` or owner change. For example, a daemon
+    started on battery whose upowerd answers late lets wallpapers play until the next plug or
+    unplug. Also, a failed read after an invalidated value takes false, although the comment in
+    `OnPropertiesChanged` says the old value is kept meanwhile.
+  - The Library page's automatic pause note can be stale after a reload. In
+    `LibraryViewModel.cs`, the `GetAutoPause` reply and an `AutoPauseChanged` sent just after it
+    reach the UI thread by different routes, so the older reply can win; `IsPaused` has the same
+    pattern. It needs the reasons to change during `InitializeAsync`.
 
 ### Phase 7 — More desktops
 
