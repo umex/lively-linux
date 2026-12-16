@@ -649,9 +649,9 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#power-rules)):
   `OnBattery` of `org.freedesktop.UPower` and `ActiveProfile` of
   `org.freedesktop.UPower.PowerProfiles` (`power-saver`), or of `net.hadess.PowerProfiles` while the
   first name has no owner. Names are followed through `NameOwnerChanged`, values through the
-  `PropertiesChanged` of the name's owner only, and read with `Properties.Get` at start and for
-  every new owner; events are handled by one loop, with a generation per name so that an older read
-  never wins. A missing service counts as false, is logged once and is picked up when it starts.
+  `PropertiesChanged` of the name's owner only, and read with `Properties.Get` at start, for every
+  new owner and for an invalidated value; events are handled by one loop, with a generation per name
+  so that an older read never wins, and the state waits for reads that are on their way. A missing service counts as false, is logged once and is picked up when it starts.
   `PowerPauseRules` turns the settings and the power state into the reasons, one update at a time
   with the latest values, and logs each change.
 - Settings: `PauseOnBattery` and `PauseInPowerSaver`, both off by default (upstream's
@@ -673,8 +673,9 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#power-rules)):
 - Tests: the reasons in the wallpaper service (pausing, combined with the user's pause, new players,
   the thumbnail on the combined resume, events only on a change, `PausedChanged` untouched), the
   monitor on the session bus against fake UPower and power-profiles services under the real names
-  (first read, `PropertiesChanged`, a service that starts later, a restarted service, the
-  `net.hadess` fallback, no service, a forged signal from another connection), the rules (settings
+  (first read, `PropertiesChanged`, an invalidated value, a service that starts later, a restarted
+  service, the `net.hadess` fallback, no service, a forged signal from another connection, dispose
+  during the start), the rules (settings
   × state, a setting switched while on battery, both reasons), the settings defaults, D-Bus, the
   tooltip and the two pages.
 - Left for later: a lost system bus connection is not reconnected (the reasons stay as they were

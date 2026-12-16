@@ -442,7 +442,9 @@ pause only (`cmd_suspend`): the players keep running.
 - **Following the services:** the daemon opens a connection of its own to the system bus. It follows
   each name's `NameOwnerChanged` and the `PropertiesChanged` signals that the name's owner sends
   (signals from other connections are ignored), and reads the property with
-  `org.freedesktop.DBus.Properties.Get` at start and whenever a name gets a new owner. A service
+  `org.freedesktop.DBus.Properties.Get` at start, whenever a name gets a new owner, and when a
+  signal names it as invalidated without its value. The state changes only once such a read is
+  back. A service
   that is not on the bus counts as not on battery or not in power-saver mode; that is logged once
   at start, and the daemon picks the service up when it starts later. No service is ever started.
 - **Settings:** a changed setting applies at once, also while on battery or in power-saver mode.

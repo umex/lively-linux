@@ -103,6 +103,20 @@ public sealed class PowerMonitorTests : IAsyncLifetime
     }
 
     [DBusFact]
+    public async Task InvalidatedProperty_IsReadAgain()
+    {
+        var upower = await StartServiceAsync(c => new FakeUPower(c));
+        await StartMonitorAsync();
+
+        upower.InvalidateOnBattery(true);
+        await WaitForAsync(new PowerState(true, false), "OnBattery read after it was invalidated");
+        upower.InvalidateOnBattery(false);
+        await WaitForAsync(new PowerState(false, false), "OnBattery read again");
+
+        Assert.Equal([new(true, false), new(false, false)], changes);
+    }
+
+    [DBusFact]
     public async Task ServiceStartingLater_IsRead()
     {
         await StartMonitorAsync();
@@ -174,12 +188,12 @@ public sealed class PowerMonitorTests : IAsyncLifetime
 
         await monitor.DisposeAsync();
 
-        // Either it had already read the (missing) services, or it ends cancelled.
+        // Either it had already read the (missing) services, or it ends cancelled or disposed.
         try
         {
             await start.WaitAsync(TimeSpan.FromSeconds(5));
         }
-        catch (OperationCanceledException)
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
         {
         }
         await Assert.ThrowsAsync<ObjectDisposedException>(() => monitor.StartAsync());
