@@ -25,7 +25,8 @@ through `lively-player-mpv` and `lively-player-web`. <br>
 Importing videos, HTML pages, website addresses and Lively `.zip` packages <br>
 (also by drag and drop), exporting and deleting wallpapers, <br>
 animated tile previews on hover, a settings page, a tray icon, <br>
-pause / resume and restoring the wallpapers at login work. <br>
+pause / resume, pausing on battery and in power-saver mode <br>
+and restoring the wallpapers at login work. <br>
 Lively web wallpapers with a `LivelyProperties.json` can be customised, <br>
 audio visualizers get audio data through PipeWire, <br>
 wallpapers that ask for it get the playing track from MPRIS players, <br>
@@ -65,6 +66,8 @@ Lively Linux is split into processes that talk over the D-Bus session bus:
   once `lively-daemon --install-user` was run; without that the UI starts it. It keeps running
   when the UI is closed. It owns `io.github.lively_linux.Daemon` and serves
   `io.github.lively_linux.Core1`, and shows a tray icon (StatusNotifierItem) that opens the UI.
+  When the settings say so it pauses the wallpapers on battery and in power-saver mode (UPower and
+  the power profile on the system bus).
 
 - **Players** — one process per display, driven by the daemon with JSON lines on stdin/stdout
   (the message names of upstream Lively). `lively-player-mpv` plays videos and GIFs with libmpv
@@ -169,7 +172,8 @@ Interfaces, error names, `busctl` examples, start-up and the player protocol are
     in its menu (and **Customise…** in the top bar) for its settings on that display. <br>
     Wallpapers start muted (`WallpaperVolume` 0): **Unmute** or the volume slider turns the sound on <br>
     (video wallpapers play at the slider's level; web wallpapers are either muted or at full volume). <br>
-    The **Settings** tab has **Start at login**, the wallpaper volume, **Animated previews** and **Show tray icon**.
+    The **Settings** tab has **Start at login**, **Show tray icon**, the wallpaper volume, <br>
+    **Pause on battery**, **Pause in power-saver mode** and **Animated previews**.
 
     *On KDE Plasma the wallpaper covers the desktop icons and widgets <br>
     while it runs; they come back when it is closed.*
@@ -185,7 +189,7 @@ Interfaces, error names, `busctl` examples, start-up and the player protocol are
     Stop it with `Ctrl+C`, `SIGTERM` or `busctl --user call io.github.lively_linux.Daemon /io/github/lively_linux/Core io.github.lively_linux.Core1 Quit`. <br>
     Restore at login with **Start at login** on the Settings tab, or with `busctl`. <br>
     `SetSettings` replaces **every** setting: the ones the JSON leaves out get their defaults <br>
-    (the volume goes back to 0, animated previews and the tray icon back on). <br>
+    (the volume goes back to 0, animated previews and the tray icon back on, the power rules off). <br>
     So read the settings first and send them back with the one change (needs `jq`):
 
     ```shell

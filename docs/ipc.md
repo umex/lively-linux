@@ -11,8 +11,9 @@ Lively Linux runs as three kinds of processes:
  CoreClient ── D-Bus calls ─────┼───► CoreDBusServer ── WallpaperService ──► lively-player-mpv (DP-1)
             ◄─ D-Bus signals ───┼──── (WallpaperChanged, DisplaysChanged,   ├─► lively-player-web (DP-3)
                                 │      Error, PausedChanged,                │   JSON lines on stdin/stdout
- second `lively` ── Activate ───┘      WallpaperUpdated, WallpaperDeleted,  └── one process per display
-                    or Open            WallpaperPropertiesChanged,
+ second `lively` ── Activate ───┘      AutoPauseChanged, WallpaperUpdated,  └── one process per display
+                    or Open            WallpaperDeleted,
+                                       WallpaperPropertiesChanged,
                                        SettingsChanged)
 ```
 
@@ -21,9 +22,9 @@ Lively Linux runs as three kinds of processes:
   see [Start-up](#start-up)), then talks to it over the session bus.
 - **lively-daemon** hosts `lively.Core`: displays, settings, the wallpaper layout, the import of
   videos, web pages, website addresses and Lively packages, the export and deletion of wallpapers,
-  the users' `LivelyProperties.json` values, the now-playing track of MPRIS players, the player
-  processes and the [tray icon](#tray-icon). It keeps running when the UI is
-  closed.
+  the users' `LivelyProperties.json` values, the now-playing track of MPRIS players, the
+  [power rules](#power-rules), the player processes and the [tray icon](#tray-icon). It keeps
+  running when the UI is closed.
 - **Players** render one wallpaper on one display or, for a [span](#core1-methods-and-signals)
   wallpaper, one web page across all displays:
 
@@ -68,8 +69,9 @@ handlers in `lively.Core` and `lively`). The constants live in `lively.Common/Co
 | `CloseAllWallpapers` | → | Closes every wallpaper and clears the layout. |
 | `GetSettings` | → `s` | Settings as JSON. |
 | `SetSettings` | `s` → | Replaces the settings with the given JSON object, saves them and sends `SettingsChanged`. A changed `WallpaperVolume` (0-100, 0 = muted) applies to the running wallpapers at once; `Startup` writes or removes the autostart entry. |
-| `SetPaused` | `b` → | Pauses (`true`) or resumes (`false`) every wallpaper (`cmd_suspend` / `cmd_resume`). Wallpapers started while paused are paused once loaded. Not persisted: a new daemon starts unpaused. |
-| `GetPaused` | → `b` | Whether the wallpapers are paused. |
+| `SetPaused` | `b` → | The user's pause: pauses (`true`) or resumes (`false`) every wallpaper (`cmd_suspend` / `cmd_resume`). Wallpapers started while paused are paused once loaded. While an automatic pause reason is active (`GetAutoPause`) the wallpapers stay paused after `SetPaused(false)`. Not persisted: a new daemon starts unpaused. |
+| `GetPaused` | → `b` | Whether the user paused the wallpapers (`SetPaused`). Automatic pause reasons do not change it. |
+| `GetAutoPause` | → `as` | The automatic pause reasons that are active, sorted: `battery`, `power-saver` ([Power rules](#power-rules)); empty when none is. The wallpapers are paused while the user paused them or any reason is active. |
 | `ImportVideo` | `s` (path) → `s` (folder) | Copies the video at the absolute `path` into a new folder under `library/wallpapers` (with `thumbnail.jpg`, an animated `preview.gif` when ffmpeg could make one, and a `LivelyInfo.json` of type `video`) and returns that folder. The folder name is the file name in lower case `a-z0-9-` (at most 60 characters), with `-2`, `-3`, … when taken. Needs `ffmpeg` and `ffprobe` on the daemon's PATH. No signal is sent; the caller adds the folder to its library. |
 | `ImportWeb` | `s` (path) → `s` (folder) | Copies a web page into a new folder under `library/wallpapers` and returns that folder. An `.html`/`.htm` file is copied alone. A folder is copied with its subfolders; its page is `index.html`, else `index.htm`, else its only top-level HTML file (none or several is an error). The title is the page's `<title>` (first 64 KiB, at most 100 characters), else the file or folder name. A folder that already has a `LivelyInfo.json` of type `web` or `webaudio` keeps it (other types are refused). A folder that is or contains the library is refused. Symbolic links to directories, and links that leave the folder, are skipped. `LivelyInfo.json` is written last, without a thumbnail. |
 | `AddUrl` | `s` (url) → `s` (folder) | Adds an absolute `http`/`https` address with a host as a new `url` wallpaper (`FileName` is the normalized address, the title is host and path) and returns its folder. No network access. Addresses with a user name or password are refused; error messages and logs never contain them. The same address twice gives two folders. |
@@ -83,7 +85,8 @@ handlers in `lively.Core` and `lively`). The constants live in `lively.Common/Co
 | signal `WallpaperChanged` | `ss` (display, folder) | A wallpaper started, or closed when `folder` is `""`; `display` is `span` for a span wallpaper. Sent for every change, also for those made by other clients, restores and crashed players. |
 | signal `DisplaysChanged` | | The display list changed; call `GetDisplays`. |
 | signal `Error` | `ss` (display, message) | A player failed to load or exited unexpectedly (`span` for a span wallpaper). |
-| signal `PausedChanged` | `b` (paused) | The paused state changed (sent only on a change). |
+| signal `PausedChanged` | `b` (paused) | The user's pause changed (sent only on a change). |
+| signal `AutoPauseChanged` | `as` (reasons) | The automatic pause reasons changed; `reasons` is the new list, as `GetAutoPause` returns it (sent only on a change). |
 | signal `WallpaperUpdated` | `s` (folder) | The `LivelyInfo.json` of a wallpaper folder changed; reload that folder. Sent when a web wallpaper got its thumbnail ([Thumbnails](#thumbnails-of-web-wallpapers)). |
 | signal `WallpaperDeleted` | `s` (folder) | `DeleteWallpaper` deleted the wallpaper folder (absolute, no trailing `/`); remove its tile. Sent after the `WallpaperChanged(display, "")` signals of the displays it ran on. |
 | signal `WallpaperPropertiesChanged` | `s` (display) | A property of the wallpaper on `display` was set, a button pressed, or the properties were reset (by any client); call `GetWallpaperProperties`. |
@@ -152,7 +155,7 @@ Rules:
 `SettingsModel` serialized by Newtonsoft.Json, compact:
 
 ```json
-{"AppVersion":"1.0.0.0","Language":"en-US","Startup":false,"IsFirstRun":true,"WallpaperVolume":0,"AnimatedPreviews":true,"ShowTrayIcon":true}
+{"AppVersion":"1.0.0.0","Language":"en-US","Startup":false,"IsFirstRun":true,"WallpaperVolume":0,"AnimatedPreviews":true,"ShowTrayIcon":true,"PauseOnBattery":false,"PauseInPowerSaver":false}
 ```
 
 | Property | Default | Meaning |
@@ -164,13 +167,15 @@ Rules:
 | `WallpaperVolume` | `0` (muted) | Volume of every running wallpaper, 0-100. |
 | `AnimatedPreviews` | `true` | Library tiles play their animated preview while the pointer is over them. |
 | `ShowTrayIcon` | `true` | `lively-daemon` shows its [tray icon](#tray-icon). |
+| `PauseOnBattery` | `false` | Every wallpaper is paused while the computer runs on battery ([Power rules](#power-rules)). |
+| `PauseInPowerSaver` | `false` | Every wallpaper is paused while the power-saver power profile is active ([Power rules](#power-rules)). |
 
 `SetSettings` replaces the whole object; missing properties get their defaults, so a client that
 changes one setting sends back what `GetSettings` returned with that one changed
 ([example](#examples-with-busctl)). The same holds for
 a `Settings.json` written by an older version: `AnimatedPreviews` and `ShowTrayIcon` are then
-`true` (the defaults are set in `SettingsModel`'s initializers, and Newtonsoft.Json only sets the
-properties the file has).
+`true`, `PauseOnBattery` and `PauseInPowerSaver` `false` (the defaults are set in `SettingsModel`'s
+initializers, and Newtonsoft.Json only sets the properties the file has).
 
 After an update, restart a `lively-daemon` that was already running (`Quit`, then start Lively or
 the daemon again). The old daemon does not know the new properties: it drops them from every
@@ -180,7 +185,8 @@ the daemon again). The old daemon does not know the new properties: it drops the
 has a **Mute**/**Unmute** button and a 0-100 slider for it, and the Settings page has the same
 value on a slider of its own. A change is written 300 ms after the last slider move, or at once for
 the button; Unmute restores the last volume above 0, else 50. The Settings page's switches
-(**Start at login**, **Show tray icon**, **Animated previews**) are written when flipped.
+(**Start at login**, **Show tray icon**, **Pause on battery**, **Pause in power-saver mode**,
+**Animated previews**) are written when flipped.
 
 The UI keeps one copy of the settings for all its pages. Every write is `GetSettings`, then
 `SetSettings` of the same object with the one setting changed, one write at a time, so the pages
@@ -193,7 +199,7 @@ signal makes it call `GetSettings` again once that time is over. A slider that w
 keeps the user's value; after a failed write it goes back to the core's value. When
 `lively-daemon` loses its bus name the Library and Settings pages are disabled; when the name has
 an owner again (a restarted daemon) the UI reads the displays, the running wallpapers, the paused
-state and the settings again.
+state, the automatic pause reasons and the settings again.
 
 ### Concurrency
 
@@ -336,7 +342,7 @@ daemon's own bus connection (`lively.Core/Tray`):
 
 | What | Value |
 | --- | --- |
-| Item | `/StatusNotifierItem`, `org.kde.StatusNotifierItem`: `Category` `ApplicationStatus`, `Id` `io.github.lively_linux.Lively`, `Title` `Lively Wallpaper`, `Status` `Active`, `IconName` `io.github.lively_linux.Lively`, `IconThemePath` the build's `icons/` folder, `ItemIsMenu` false, `Menu` `/MenuBar`, `ToolTip` "Lively Wallpaper" with "Wallpapers playing", "Wallpapers paused" or "No wallpaper set" |
+| Item | `/StatusNotifierItem`, `org.kde.StatusNotifierItem`: `Category` `ApplicationStatus`, `Id` `io.github.lively_linux.Lively`, `Title` `Lively Wallpaper`, `Status` `Active`, `IconName` `io.github.lively_linux.Lively`, `IconThemePath` the build's `icons/` folder, `ItemIsMenu` false, `Menu` `/MenuBar`, `ToolTip` "Lively Wallpaper" with "Wallpapers paused" (the user's pause), "Paused: on battery", "Paused: power saver" or "Paused: on battery, power saver" ([Power rules](#power-rules)), "Wallpapers playing" or "No wallpaper set", the first that applies |
 | Menu | `/MenuBar`, `com.canonical.dbusmenu` version 3 |
 | Bus name | `org.kde.StatusNotifierItem-<pid>-<n>`, a new `<n>` each time the icon is shown |
 | Watcher | `org.kde.StatusNotifierWatcher` at `/StatusNotifierWatcher` (a kded6 module in Plasma 6) |
@@ -374,7 +380,9 @@ daemon's own bus connection (`lively.Core/Tray`):
 - **Menu:** the ids never change; labels and the enabled state follow the wallpapers, and the
   daemon sends `ItemsPropertiesUpdated` for the entries that changed (and `NewToolTip`) when the
   wallpapers pause, resume, start or close. `GetLayout` always has revision 1;
-  `GetGroupProperties` with no ids returns every item.
+  `GetGroupProperties` with no ids returns every item. **Pause wallpapers** / **Resume wallpapers**
+  is the user's pause (`SetPaused`); the power rules only change the tooltip (`NewToolTip`), and
+  Resume does not play wallpapers that a power rule pauses.
 - **Raising the UI's window:** the UI runs on X11 (XWayland under Plasma's Wayland session), and
   Avalonia does not pass on activation tokens. The UI does it itself, following the X11
   startup-notification specification: for an `Activate` or `Open` whose `platform_data` has an
@@ -411,6 +419,59 @@ busctl --user call org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.free
     Get ss org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems   # Plasma lists "<name>/StatusNotifierItem"
 ```
 
+## Power rules
+
+`lively-daemon` pauses every wallpaper while the computer runs on battery (`PauseOnBattery`) and
+while the power-saver power profile is active (`PauseInPowerSaver`). Both settings are off by
+default. The UI's Settings page has them under **Power**; `SetSettings` works too. The action is
+pause only (`cmd_suspend`): the players keep running.
+
+| What | Service on the system bus |
+| --- | --- |
+| On battery | `OnBattery` of `org.freedesktop.UPower` at `/org/freedesktop/UPower` ([XML](../src/lively/lively.Ipc/dbus-xml/org.freedesktop.UPower.xml)), owned by upowerd |
+| Power-saver mode | `ActiveProfile` is `power-saver`, of `org.freedesktop.UPower.PowerProfiles` at `/org/freedesktop/UPower/PowerProfiles` ([XML](../src/lively/lively.Ipc/dbus-xml/org.freedesktop.UPower.PowerProfiles.xml)), owned by power-profiles-daemon 0.20 and later or tuned-ppd |
+| Power-saver mode, older name | while `org.freedesktop.UPower.PowerProfiles` has no owner: `ActiveProfile` of `net.hadess.PowerProfiles` at `/net/hadess/PowerProfiles` ([XML](../src/lively/lively.Ipc/dbus-xml/net.hadess.PowerProfiles.xml)), power-profiles-daemon before 0.20 |
+
+- **Automatic pause reasons:** each rule that applies is a reason, `battery` or `power-saver`
+  (`GetAutoPause`, `AutoPauseChanged`). They are kept apart from the user's pause (`SetPaused`,
+  `GetPaused`, `PausedChanged`, the tray's Pause/Resume and the Library page's button): the
+  wallpapers are paused while the user paused them or any reason is active, and play again only
+  when neither is. A rule never changes `GetPaused`, so a user's pause outlives the reasons, and
+  Resume while on battery leaves the wallpapers paused until the reason is over. Wallpapers started
+  while a reason is active start paused.
+- **Following the services:** the daemon opens a connection of its own to the system bus. It follows
+  each name's `NameOwnerChanged` and the `PropertiesChanged` signals that the name's owner sends
+  (signals from other connections are ignored), and reads the property with
+  `org.freedesktop.DBus.Properties.Get` at start and whenever a name gets a new owner. A service
+  that is not on the bus counts as not on battery or not in power-saver mode; that is logged once
+  at start, and the daemon picks the service up when it starts later. No service is ever started.
+- **Settings:** a changed setting applies at once, also while on battery or in power-saver mode.
+- **Start:** the power rules start in the background; the restore of the wallpaper layout waits for
+  their first state (at most 10 s), so wallpapers restored on battery start paused. Without a system
+  bus the daemon logs a warning and runs without power rules.
+- **Shown:** the tray icon's tooltip says "Paused: on battery", "Paused: power saver" or both when a
+  reason is active and the user has not paused the wallpapers; the Library page shows "Paused while
+  on battery", "Paused while in power-saver mode" or both next to its pause button.
+- **Logs:** `daemon.log` has the power state as read (`Power: on battery, not in power-saver mode.`)
+  and every change of the reasons (`Pausing the wallpapers: on battery.`, `No power rule pauses the
+  wallpapers any more.`).
+
+```bash
+busctl --system get-property org.freedesktop.UPower /org/freedesktop/UPower org.freedesktop.UPower OnBattery
+# b false
+busctl --system get-property org.freedesktop.UPower.PowerProfiles /org/freedesktop/UPower/PowerProfiles \
+    org.freedesktop.UPower.PowerProfiles ActiveProfile
+# s "balanced"
+busctl --system set-property org.freedesktop.UPower.PowerProfiles /org/freedesktop/UPower/PowerProfiles \
+    org.freedesktop.UPower.PowerProfiles ActiveProfile s power-saver   # or powerprofilesctl set power-saver
+D="io.github.lively_linux.Daemon /io/github/lively_linux/Core io.github.lively_linux.Core1"
+busctl --user call $D GetAutoPause
+# as 1 "power-saver"
+busctl --user call $D GetPaused
+# b false
+busctl --user monitor --match "type='signal',sender='io.github.lively_linux.Daemon',member='AutoPauseChanged'"
+```
+
 ## Examples with busctl
 
 ```bash
@@ -426,17 +487,20 @@ busctl --user call $D CloseWallpaper s DP-1
 busctl --user call $D SetWallpaper ss ~/.local/share/lively-wallpaper/library/wallpapers/aurora span   # all displays, web only
 busctl --user call $D CloseWallpaper s span
 busctl --user call $D GetSettings
-# SetSettings replaces every setting: the ones left out get their defaults (volume 0, previews and tray icon on)
+# SetSettings replaces every setting: the ones left out get their defaults (volume 0, previews and tray icon on,
+# power rules off)
 busctl --user call $D SetSettings s '{"Startup":true,"WallpaperVolume":0}'   # autostart at login, muted, the rest default
 # change one setting and keep the others (needs jq)
 S=$(busctl --user --json=short call $D GetSettings | jq -c '.data[0] | fromjson | .Language = "de-DE"')
 busctl --user call $D SetSettings s "$S"
 busctl --user monitor --match "type='signal',sender='io.github.lively_linux.Daemon',member='SettingsChanged'"
 #   … Member=SettingsChanged
-#   STRING "{"AppVersion":"1.0.0.0","Language":"en-US","Startup":true,"IsFirstRun":false,"WallpaperVolume":0,"AnimatedPreviews":true,"ShowTrayIcon":true}";
+#   STRING "{"AppVersion":"1.0.0.0","Language":"en-US","Startup":true,"IsFirstRun":false,"WallpaperVolume":0,"AnimatedPreviews":true,"ShowTrayIcon":true,"PauseOnBattery":false,"PauseInPowerSaver":false}";
 busctl --user call $D SetPaused b true
 busctl --user call $D GetPaused
 # b true
+busctl --user call $D GetAutoPause   # the power rules' reasons, apart from the user's pause
+# as 0
 busctl --user call $D ImportVideo s ~/Videos/rain.mp4
 # s "/home/user/.local/share/lively-wallpaper/library/wallpapers/rain"
 busctl --user call $D ImportWeb s ~/pages/aurora.html

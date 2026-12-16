@@ -632,10 +632,54 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#tray-icon)):
   the UI's XWayland window with an XDG activation token passed this way is not verified; a daemon
   without the UI next to it (run from `lively.Daemon/bin`) cannot start the UI and logs why.
 
-### Phase 6 — Performance rules
+### Phase 6 — Power rules (done)
 
-- Pause on fullscreen, maximized or focused apps (KWin protocol first), on battery (UPower),
-  and when idle or locked.
+Decided on 2026-12-16: only the power rules, with pause as the only action (no closing of players
+to free memory). The window rules and the idle and lock rules moved to [Later](#later).
+
+Notes on what was built (details in [docs/ipc.md](docs/ipc.md#power-rules)):
+
+- Pause reasons: the wallpaper service keeps automatic pause reasons (strings, `battery` and
+  `power-saver`, so that later rules add names without a new API) apart from the user's pause.
+  `IsPaused`, `SetPaused`, `GetPaused`, `PausedChanged` and the tray's Pause/Resume stay the user's
+  pause; the players are suspended while the user's pause or any reason is active, and
+  `cmd_suspend`/`cmd_resume` are sent only when that changes. New players start paused, and a web
+  wallpaper's thumbnail is asked for when both are over.
+- `lively.Core/Power`: `DBusPowerMonitor` on a system bus connection of the daemon's own follows
+  `OnBattery` of `org.freedesktop.UPower` and `ActiveProfile` of
+  `org.freedesktop.UPower.PowerProfiles` (`power-saver`), or of `net.hadess.PowerProfiles` while the
+  first name has no owner. Names are followed through `NameOwnerChanged`, values through the
+  `PropertiesChanged` of the name's owner only, and read with `Properties.Get` at start and for
+  every new owner; events are handled by one loop, with a generation per name so that an older read
+  never wins. A missing service counts as false, is logged once and is picked up when it starts.
+  `PowerPauseRules` turns the settings and the power state into the reasons, one update at a time
+  with the latest values, and logs each change.
+- Settings: `PauseOnBattery` and `PauseInPowerSaver`, both off by default (upstream's
+  `BatteryPause` and `PowerSaveModePause` default to ignore), also for older files and a
+  `SetSettings` JSON without them.
+- D-Bus: `GetAutoPause() → as` and the signal `AutoPauseChanged(as)`, sent only on a change;
+  `CoreClient` has `GetAutoPauseAsync` and an `AutoPauseChanged` event. Trimmed XML of the UPower
+  and power-profiles interfaces is in `lively.Ipc/dbus-xml` for the tests' fake services.
+- Daemon: the power rules start in the background; the restore waits for their first state (at
+  most 10 s), so wallpapers restored on battery start paused. Without a system bus the daemon warns
+  and runs without them. They stop before the wallpapers close.
+- Tray: the tooltip says "Paused: on battery", "Paused: power saver" or both while a reason is
+  active and the user has not paused; the menu is unchanged.
+- UI: the Settings page has a **Power** section with **Pause on battery** and **Pause in power-saver
+  mode**, written like the other switches. The Library page shows "Paused while on battery", "…
+  in power-saver mode" or both next to its pause button, from `GetAutoPause` on (re)connect and
+  `AutoPauseChanged`; a daemon from before Phase 6 (no `GetAutoPause`) gives no note instead of
+  a failed connect.
+- Tests: the reasons in the wallpaper service (pausing, combined with the user's pause, new players,
+  the thumbnail on the combined resume, events only on a change, `PausedChanged` untouched), the
+  monitor on the session bus against fake UPower and power-profiles services under the real names
+  (first read, `PropertiesChanged`, a service that starts later, a restarted service, the
+  `net.hadess` fallback, no service, a forged signal from another connection), the rules (settings
+  × state, a setting switched while on battery, both reasons), the settings defaults, D-Bus, the
+  tooltip and the two pages.
+- Left for later: a lost system bus connection is not reconnected (the reasons stay as they were
+  until the daemon restarts); on a laptop the battery rule has only been tested against a fake
+  UPower.
 
 ### Phase 7 — More desktops
 
@@ -656,7 +700,14 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#tray-icon)):
 
 ### Later
 
-Not scheduled; moved out of Phase 5 on 2026-12-14.
+Not scheduled; moved out of Phase 5 on 2026-12-14 and out of Phase 6 on 2026-12-16.
 
 - `videostream` wallpapers (YouTube and other streams through mpv + yt-dlp).
 - Localization of the UI, and the language setting with it.
+- Window rules: pause **all displays** while a fullscreen or maximized app shows, or a chosen app
+  has the focus (decided 2026-12-16: no per-display setting). On KDE through
+  `org_kde_plasma_window_management` (KWin 6.8.2 gives it, v21, to an ordinary client); a new
+  automatic pause reason next to `battery` and `power-saver`.
+- Idle and lock rules: pause while the session is idle (`ext_idle_notifier_v1`, also given by
+  KWin 6.8.2) or locked (logind's `LockedHint`).
+- Per-app rules (upstream's app rules) stay out.
