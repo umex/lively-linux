@@ -33,6 +33,8 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
     private readonly ConcurrentQueue<(string Display, string Message)> errors = new();
     private int displaysChanged;
     private int quitCalls;
+    // Run by the server's quit action after it counted the call, as lively-daemon stops on Quit.
+    private Func<Task>? onQuit;
     private WallpaperService service = null!;
     private CoreClient client = null!;
     private string rain = null!;
@@ -72,7 +74,11 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
             new VideoImporter(tmp.Combine("library", "wallpapers")), new WebImporter(tmp.Combine("library", "wallpapers")),
             new LibraryActions(wallpaperService, LibraryOptions()),
             new WallpaperPropertiesService(wallpaperService, LibraryOptions()),
-            () => Interlocked.Increment(ref quitCalls));
+            () =>
+            {
+                Interlocked.Increment(ref quitCalls);
+                onQuit?.Invoke();
+            });
         disposables.Add(server);
         Assert.True(await server.StartAsync(await ConnectAsync(), busName));
         return server;
@@ -355,6 +361,7 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
         Assert.Equal([40, 40, 70], signalled.Select(x => x.WallpaperVolume));
         Assert.Equal([false, false, true], signalled.Select(x => x.AnimatedPreviews));
         Assert.All(signalled, x => Assert.True(x.ShowTrayIcon));
+        Assert.All(signalled, x => Assert.True(x.CloseToTray));
         await Task.Delay(200);
         Assert.Equal(3, signalled.Count);
     }
@@ -663,6 +670,30 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
         await client.QuitAsync();
 
         await Wait.UntilAsync(() => Volatile.Read(ref quitCalls) == 1, "quit action");
+    }
+
+    [DBusFact]
+    public async Task Quit_SignalsQuittingBeforeTheNameGoes()
+    {
+        await StartAsync();
+        var server = disposables.OfType<CoreDBusServer>().First();
+        var seen = new ConcurrentQueue<string>();
+        // Subscribed before the call: the client raises both in the order the bus delivered them.
+        client.Quitting += (_, _) => seen.Enqueue("Quitting");
+        client.AvailableChanged += (_, available) => seen.Enqueue("AvailableChanged " + available);
+        // As lively-daemon's stop does: Quitting first, the name last.
+        onQuit = async () =>
+        {
+            server.EmitQuitting();
+            await server.DisposeAsync();
+        };
+
+        await client.QuitAsync();
+
+        await Wait.UntilAsync(() => seen.Contains("AvailableChanged False"), "AvailableChanged(false)");
+        Assert.Equal(["Quitting", "AvailableChanged False"], seen);
+        // After dispose there is no object to send it from: nothing is sent, nothing is thrown.
+        server.EmitQuitting();
     }
 
     [DBusFact]

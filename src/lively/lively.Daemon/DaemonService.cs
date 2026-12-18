@@ -16,7 +16,7 @@ namespace lively.Daemon
     /// <summary>
     /// Connects to the session bus, publishes the core as <see cref="Constants.DBus.DaemonBusName"/>,
     /// starts display watching, the now-playing service, the tray icon and the power rules (on the system bus), and
-    /// restores the saved wallpapers. Stopping closes every player.
+    /// restores the saved wallpapers. Stopping sends Quitting, then closes every player.
     /// Keeps the login autostart entry in line with <see cref="SettingsModel.Startup"/>.
     /// </summary>
     public sealed class DaemonService : IHostedService
@@ -161,6 +161,8 @@ namespace lively.Daemon
             }
 
             Logger.Info("Stopping.");
+            // Before anything closes, so an open UI closes with the daemon. Only queued: it never holds up the stop.
+            server.EmitQuitting();
             settingsService.SettingsChanged -= OnSettingsChanged;
             // First, so the icon goes away at once and its menu is not used while the wallpapers close.
             if (tray != null)

@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using lively.Common;
 using lively.Core.Wallpapers;
 using lively.Daemon;
@@ -82,12 +84,52 @@ public sealed class DaemonProcessTests : IDisposable
         Assert.Equal(2, second.ExitCode);
 
         await using var client = new CoreClient(connection);
+        var quitting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.Quitting += (_, _) => quitting.TrySetResult();
+        await client.ConnectAsync();
         Assert.Equal(["DP-1"], (await client.GetDisplaysAsync()).Select(x => x.Id));
         await client.QuitAsync();
+        await quitting.Task.WaitAsync(TimeSpan.FromSeconds(20));
         await first.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
         Assert.Equal(0, first.ExitCode);
         Assert.True(File.Exists(tmp.Combine("state", "lively-wallpaper", "logs", "daemon.log")));
     }
+
+    [DBusFact]
+    public async Task Daemon_SendsQuittingOnSigterm_BeforeItsNameGoes()
+    {
+        using var connection = new DBusConnection(DBusAddress.Session!);
+        await connection.ConnectAsync();
+        using var watcher = await connection.WatchNameOwnerAsync(Constants.DBus.DaemonBusName);
+        if (watcher.GetCurrentOwner() != null)
+        {
+            return; // a real daemon runs on this bus
+        }
+
+        var daemon = StartDaemon("--no-restore", "--displays", "DP-1:1920x1080@0,0");
+        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+        {
+            await watcher.WaitForOwnerAsync(cts.Token);
+        }
+        await using var client = new CoreClient(connection);
+        var seen = new ConcurrentQueue<string>();
+        client.Quitting += (_, _) => seen.Enqueue("Quitting");
+        client.AvailableChanged += (_, available) => seen.Enqueue("AvailableChanged " + available);
+        await client.ConnectAsync();
+
+        // As systemctl --user stop and a logout do.
+        Assert.Equal(0, Kill(daemon.Id, SigTerm));
+
+        await daemon.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal(0, daemon.ExitCode);
+        await Wait.UntilAsync(() => seen.Contains("AvailableChanged False"), "AvailableChanged(false)");
+        Assert.Equal(["Quitting", "AvailableChanged False"], seen);
+    }
+
+    private const int SigTerm = 15;
+
+    [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
+    private static extern int Kill(int pid, int signal);
 
     /// <summary>Runs lively-daemon to completion and returns its exit code and standard output.</summary>
     private async Task<(int ExitCode, string Output)> RunDaemonAsync(params string[] args)
