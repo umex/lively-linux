@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using lively.Core.Display;
 using lively.Core.Library;
 using lively.Core.Settings;
@@ -21,7 +22,10 @@ namespace lively.Core.Wallpapers
         // Guarded by its own lock so that Wallpapers can be read while a mutation is running.
         private readonly List<IWallpaperPlayer> players = [];
         private readonly List<WallpaperLayoutModel> layout;
+        // The display manager's CompositorGeneration when each player was created.
+        private readonly ConditionalWeakTable<IWallpaperPlayer, StrongBox<long>> startGenerations = new();
         private bool isShutdown;
+        private int exitsHandled;
         // Written with the gate held, read without it.
         private volatile bool isPaused;
         private volatile ImmutableSortedSet<string> autoPauseReasons = ImmutableSortedSet.Create<string>(StringComparer.Ordinal);
@@ -66,6 +70,9 @@ namespace lively.Core.Wallpapers
         public IReadOnlySet<string> AutoPauseReasons => autoPauseReasons;
 
         public int Volume => volume;
+
+        /// <summary>For tests: the unexpected player exits whose handling (and restore, if any) is over.</summary>
+        internal int ExitsHandled => Volatile.Read(ref exitsHandled);
 
         /// <summary>Copy of the layout as currently intended (also what the layout file holds).</summary>
         public IReadOnlyList<WallpaperLayoutModel> Layout
@@ -369,9 +376,12 @@ namespace lively.Core.Wallpapers
 
             IWallpaperPlayer? player = null;
             var paused = IsSuspended;
+            // Read before the player connects: should the compositor go away from here on, the value grows.
+            var generation = displayManager.CompositorGeneration;
             try
             {
                 player = playerFactory.Create(model, display, new PlaybackState(volume, paused));
+                startGenerations.AddOrUpdate(player, new StrongBox<long>(generation));
                 await player.ShowAsync(ct).ConfigureAwait(false);
             }
             catch (Exception e)
@@ -485,8 +495,18 @@ namespace lively.Core.Wallpapers
             }
         }
 
+        /// <summary>
+        /// A player that exited on its own is removed and reported; its layout entry stays. When the compositor went away
+        /// since the player started, the wallpapers are restored: the player died with the compositor. Otherwise (a crash
+        /// of its own) it stays stopped.
+        /// </summary>
+        /// <remarks>
+        /// The wallpapers are also restored when the display manager notices that the compositor is back (DisplaysChanged),
+        /// but that can come before this player's exit is handled, while it is still listed: hence the check here.
+        /// </remarks>
         private async Task HandlePlayerExitAsync(IWallpaperPlayer player)
         {
+            var unexpected = false;
             await gate.WaitAsync().ConfigureAwait(false);
             try
             {
@@ -495,6 +515,7 @@ namespace lively.Core.Wallpapers
                 {
                     return;
                 }
+                unexpected = true;
                 player.Exited -= OnPlayerExited;
                 thumbnails?.Forget(player);
                 player.Dispose();
@@ -506,6 +527,54 @@ namespace lively.Core.Wallpapers
             catch (Exception ex)
             {
                 Logger.Error("Handling player exit failed: " + ex);
+            }
+            finally
+            {
+                gate.Release();
+            }
+
+            try
+            {
+                if (unexpected)
+                {
+                    await RestoreAfterCompositorLossAsync(player).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Restoring after a player exit failed: " + ex);
+            }
+            finally
+            {
+                if (unexpected)
+                {
+                    Interlocked.Increment(ref exitsHandled);
+                }
+            }
+        }
+
+        private async Task RestoreAfterCompositorLossAsync(IWallpaperPlayer player)
+        {
+            if (!startGenerations.TryGetValue(player, out var started))
+            {
+                return;
+            }
+            // Without the gate: the enumeration may wait for a compositor that is starting. A compositor that is gone
+            // now is noticed here, and the display manager restores the wallpapers once it is back.
+            displayManager.Refresh();
+            if (displayManager.CompositorGeneration == started.Value)
+            {
+                return;
+            }
+            await gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (isShutdown)
+                {
+                    return;
+                }
+                Logger.Info($"The wallpaper on {player.Screen.Id} ended with the compositor it started under; restoring the wallpapers.");
+                await RestoreCoreAsync(CancellationToken.None).ConfigureAwait(false);
             }
             finally
             {

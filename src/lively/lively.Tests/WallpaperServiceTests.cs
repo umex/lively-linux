@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using lively.Core;
 using lively.Core.Desktop;
 using lively.Core.Display;
+using lively.Core.Display.Wayland;
 using lively.Core.Library;
 using lively.Core.Settings;
 using lively.Core.Wallpapers;
@@ -35,9 +36,9 @@ public sealed class WallpaperServiceTests : IDisposable
         tmp.Dispose();
     }
 
-    private WallpaperService CreateService(MemoryLayoutStore store, ISettingsService? settings = null)
+    private WallpaperService CreateService(MemoryLayoutStore store, ISettingsService? settings = null, IDisplayManager? displayManager = null)
     {
-        var service = new WallpaperService(displays, factory, store, settings);
+        var service = new WallpaperService(displayManager ?? displays, factory, store, settings);
         service.WallpaperChanged += (_, e) => changed.Enqueue((e.DisplayId, e.FolderPath));
         service.WallpaperError += (_, e) => errors.Enqueue((e.DisplayId, e.Error));
         return service;
@@ -779,12 +780,182 @@ public sealed class WallpaperServiceTests : IDisposable
         Assert.Contains("exiting: cmd_close", File.ReadAllText(tmp.Combine("logs", "player-dummy-DP-1.log")));
     }
 
-    /// <summary>Displays of another manager that can raise <see cref="IDisplayManager.DisplaysChanged"/> without a change.</summary>
+    [Fact]
+    public async Task UnexpectedExit_UnderTheSameCompositor_StaysStopped()
+    {
+        using var manager = new NotifyingDisplayManager(displays) { CompositorGeneration = 1 };
+        var store = new MemoryLayoutStore();
+        var service = CreateService(store, displayManager: manager);
+        await service.SetWallpaperAsync(Model(rain), Display("DP-1"));
+
+        factory.Created[0].SimulateExit();
+
+        await Wait.UntilAsync(() => service.ExitsHandled == 1, "exit handled");
+        // The display manager was asked, as a gone compositor would only be noticed at its next poll.
+        Assert.Equal(1, manager.Refreshes);
+        Assert.Empty(service.Wallpapers);
+        Assert.Single(factory.Created);
+        Assert.Equal([("DP-1", rain)], store.Stored);
+    }
+
+    [Fact]
+    public async Task UnexpectedExit_AfterTheCompositorRestarted_RestoresTheWallpapers()
+    {
+        using var manager = new NotifyingDisplayManager(displays) { CompositorGeneration = 1 };
+        var service = CreateService(new MemoryLayoutStore(), displayManager: manager);
+        await service.SetWallpaperAsync(Model(rain), Display("DP-1"));
+        await service.SetWallpaperAsync(Model(waves), Display("DP-2"));
+        // The refresh after the exit notices the restart. DisplaysChanged is not raised here: as when the display
+        // manager raised it before these exits were handled, while the players were still listed.
+        manager.OnRefresh = () => manager.CompositorGeneration = 2;
+
+        factory.Created[0].SimulateExit();
+        factory.Created[1].SimulateExit();
+
+        await Wait.UntilAsync(() => service.ExitsHandled == 2, "exits handled");
+        Assert.Equal([("DP-1", rain), ("DP-2", waves)], Running(service));
+        Assert.Equal(4, factory.Created.Count);
+        Assert.All(factory.Created.Skip(2), p => Assert.False(p.IsExited));
+        Assert.Equal(2, errors.Count);
+
+        // The new players started under the new compositor: a crash of theirs stays stopped.
+        factory.Created[2].SimulateExit();
+        await Wait.UntilAsync(() => service.ExitsHandled == 3, "third exit handled");
+        Assert.Equal([("DP-2", waves)], Running(service));
+        Assert.Equal(4, factory.Created.Count);
+    }
+
+    [Fact]
+    public async Task UnexpectedExit_AfterTheCompositorRestarted_RestoresPaused_WhileAutoPaused()
+    {
+        using var manager = new NotifyingDisplayManager(displays) { CompositorGeneration = 1 };
+        var service = CreateService(new MemoryLayoutStore(), displayManager: manager);
+        await service.SetWallpaperAsync(Model(rain), Display("DP-1"));
+        await service.SetAutoPauseReasonsAsync(["battery"]);
+        manager.OnRefresh = () => manager.CompositorGeneration = 2;
+
+        factory.Created[0].SimulateExit();
+
+        await Wait.UntilAsync(() => service.ExitsHandled == 1, "exit handled");
+        Assert.Equal(new PlaybackState(0, true), factory.Created[1].State);
+    }
+
+    [Fact]
+    public async Task UnexpectedExit_WhileTheCompositorIsGone_IsRestoredWhenItIsBack()
+    {
+        var gone = false;
+        var watch = new FakeCompositorWatch();
+        using var manager = new WaylandDisplayManager(TimeSpan.FromHours(1),
+            () => gone ? throw new WaylandUnavailableException("gone") : FakeDisplayManager.Parse("DP-1:1920x1080@0,0"), watch);
+        var service = CreateService(new MemoryLayoutStore(), displayManager: manager);
+        await service.SetWallpaperAsync(Model(rain), manager.FindById("DP-1")!);
+        gone = true;
+        watch.Gone = true;
+
+        factory.Created[0].SimulateExit();
+
+        await Wait.UntilAsync(() => service.ExitsHandled == 1, "exit handled");
+        Assert.Empty(service.Wallpapers);
+        Assert.Single(factory.Created);
+
+        // Back, with the same displays: the next poll raises DisplaysChanged all the same.
+        gone = false;
+        watch.Gone = false;
+        watch.Connections = 2;
+        manager.Refresh();
+
+        await Wait.UntilAsync(() => service.Wallpapers.Count == 1, "restored");
+        Assert.Equal([("DP-1", rain)], Running(service));
+        Assert.Equal(2, factory.Created.Count);
+    }
+
+    [Fact]
+    public async Task CompositorRestart_NoticedByTheWatch_RestartsTheWallpapers_EvenWhenTheExitsComeLast()
+    {
+        var watch = new FakeCompositorWatch();
+        using var manager = new WaylandDisplayManager(TimeSpan.FromHours(1),
+            () => FakeDisplayManager.Parse("DP-1:1920x1080@0,0;DP-2:1920x1080@1920,0"), watch);
+        var service = CreateService(new MemoryLayoutStore(), displayManager: manager);
+        await service.SetWallpaperAsync(Model(rain), manager.FindById("DP-1")!);
+        await service.SetWallpaperAsync(Model(waves), manager.FindById("DP-2")!);
+
+        // KWin restarted between two polls: the watch's connection was closed and is made again. The old players exit only
+        // afterwards, so the restore that DisplaysChanged queued most likely finds them still listed (a gated call after
+        // it waits for it); the exits then restore them.
+        watch.Connections = 2;
+        manager.Refresh();
+        Assert.Equal(1, manager.CompositorGeneration);
+        await service.SetVolumeAsync(10);
+        factory.Created[0].SimulateExit();
+        factory.Created[1].SimulateExit();
+
+        await Wait.UntilAsync(() => service.ExitsHandled == 2 && service.Wallpapers.Count == 2, "restored");
+        Assert.Equal([("DP-1", rain), ("DP-2", waves)], Running(service));
+        Assert.Equal(4, factory.Created.Count);
+    }
+
+    [Fact]
+    public async Task UnexpectedExit_DuringShutdown_RestoresNothing()
+    {
+        using var manager = new NotifyingDisplayManager(displays) { CompositorGeneration = 1 };
+        var service = CreateService(new MemoryLayoutStore(), displayManager: manager);
+        await service.SetWallpaperAsync(Model(rain), Display("DP-1"));
+        var shutdown = Task.CompletedTask;
+        manager.OnRefresh = () =>
+        {
+            manager.CompositorGeneration = 2;
+            shutdown = service.ShutdownAsync();
+        };
+
+        factory.Created[0].SimulateExit();
+
+        await Wait.UntilAsync(() => service.ExitsHandled == 1, "exit handled");
+        await shutdown;
+        Assert.Empty(service.Wallpapers);
+        Assert.Single(factory.Created);
+    }
+
+    /// <summary>A compositor watch whose connection count and reachability the test sets.</summary>
+    private sealed class FakeCompositorWatch : ICompositorWatch
+    {
+        public volatile bool Gone;
+        private long connections = 1;
+
+        public long Connections
+        {
+            get => Interlocked.Read(ref connections);
+            set => Interlocked.Exchange(ref connections, value);
+        }
+
+        public long Check() => Gone ? throw new WaylandUnavailableException("gone") : Connections;
+
+        public void Dispose()
+        {
+        }
+    }
+
+    /// <summary>
+    /// Displays of another manager that can raise <see cref="IDisplayManager.DisplaysChanged"/> without a change, with a
+    /// compositor generation the test sets (Refresh runs <see cref="OnRefresh"/>).
+    /// </summary>
     private sealed class NotifyingDisplayManager(IDisplayManager inner) : IDisplayManager
     {
+        private long generation;
+        private int refreshes;
+
         public IReadOnlyList<DisplayMonitor> Displays => inner.Displays;
 
         public DisplayMonitor? PrimaryDisplay => inner.PrimaryDisplay;
+
+        public long CompositorGeneration
+        {
+            get => Interlocked.Read(ref generation);
+            set => Interlocked.Exchange(ref generation, value);
+        }
+
+        public Action? OnRefresh { get; set; }
+
+        public int Refreshes => Volatile.Read(ref refreshes);
 
         public event EventHandler? DisplaysChanged;
 
@@ -792,6 +963,8 @@ public sealed class WallpaperServiceTests : IDisposable
 
         public void Refresh()
         {
+            Interlocked.Increment(ref refreshes);
+            OnRefresh?.Invoke();
         }
 
         public void Start()

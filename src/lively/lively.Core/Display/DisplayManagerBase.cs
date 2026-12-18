@@ -9,6 +9,7 @@ namespace lively.Core.Display
     {
         private readonly object sync = new();
         private IReadOnlyList<DisplayMonitor> displays = [];
+        private long compositorGeneration;
 
         public IReadOnlyList<DisplayMonitor> Displays
         {
@@ -23,6 +24,8 @@ namespace lively.Core.Display
                 return current.FirstOrDefault(x => x.IsPrimary) ?? current.FirstOrDefault();
             }
         }
+
+        public long CompositorGeneration => Interlocked.Read(ref compositorGeneration);
 
         public event EventHandler? DisplaysChanged;
 
@@ -42,11 +45,19 @@ namespace lively.Core.Display
         /// <summary>
         /// Replaces the snapshot. Returns true and raises <see cref="DisplaysChanged"/> when it differs from the previous one.
         /// </summary>
-        protected bool Update(IReadOnlyList<DisplayMonitor> next, bool raise = true)
+        /// <param name="compositorBack">
+        /// The compositor is back after it was gone: <see cref="CompositorGeneration"/> grows first, and the event is
+        /// raised (and true returned) even when the displays are the same.
+        /// </param>
+        protected bool Update(IReadOnlyList<DisplayMonitor> next, bool raise = true, bool compositorBack = false)
         {
             lock (sync)
             {
-                if (next.Count == displays.Count && next.Zip(displays).All(p => p.First.IsIdenticalTo(p.Second)))
+                if (compositorBack)
+                {
+                    Interlocked.Increment(ref compositorGeneration);
+                }
+                else if (next.Count == displays.Count && next.Zip(displays).All(p => p.First.IsIdenticalTo(p.Second)))
                 {
                     return false;
                 }
