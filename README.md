@@ -64,8 +64,9 @@ Lively Linux is split into processes that talk over the D-Bus session bus:
 - **`lively-daemon`** — the core: displays (Wayland outputs), settings, the wallpaper layout,
   the library (import, export and delete) and the player processes. The session bus starts it on demand (D-Bus activation)
   once `lively-daemon --install-user` was run; without that the UI starts it. It keeps running
-  when the UI is closed. It owns `io.github.lively_linux.Daemon` and serves
-  `io.github.lively_linux.Core1`, and shows a tray icon (StatusNotifierItem) that opens the UI.
+  when the UI is closed, unless **Close to system tray** is off. It owns
+  `io.github.lively_linux.Daemon` and serves `io.github.lively_linux.Core1`, and shows a tray
+  icon (StatusNotifierItem) that opens the UI. Quitting it (the tray's **Quit**) also closes the UI.
   When the settings say so it pauses the wallpapers on battery and in power-saver mode (UPower and
   the power profile on the system bus).
 
@@ -172,8 +173,9 @@ Interfaces, error names, `busctl` examples, start-up and the player protocol are
     in its menu (and **Customise…** in the top bar) for its settings on that display. <br>
     Wallpapers start muted (`WallpaperVolume` 0): **Unmute** or the volume slider turns the sound on <br>
     (video wallpapers play at the slider's level; web wallpapers are either muted or at full volume). <br>
-    The **Settings** tab has **Start at login**, **Show tray icon**, the wallpaper volume, <br>
-    **Pause on battery**, **Pause in power-saver mode** and **Animated previews**.
+    The **Settings** tab has **Start at login**, **Close to system tray**, the wallpaper volume, <br>
+    **Pause on battery**, **Pause in power-saver mode** and **Animated previews**. <br>
+    With **Close to system tray** off, closing the window also stops the wallpapers and `lively-daemon`.
 
     *On KDE Plasma the wallpaper covers the desktop icons and widgets <br>
     while it runs; they come back when it is closed.*
@@ -189,7 +191,7 @@ Interfaces, error names, `busctl` examples, start-up and the player protocol are
     Stop it with `Ctrl+C`, `SIGTERM` or `busctl --user call io.github.lively_linux.Daemon /io/github/lively_linux/Core io.github.lively_linux.Core1 Quit`. <br>
     Restore at login with **Start at login** on the Settings tab, or with `busctl`. <br>
     `SetSettings` replaces **every** setting: the ones the JSON leaves out get their defaults <br>
-    (the volume goes back to 0, animated previews and the tray icon back on, the power rules off). <br>
+    (the volume goes back to 0, animated previews and close to system tray back on, the power rules off). <br>
     So read the settings first and send them back with the one change (needs `jq`):
 
     ```shell

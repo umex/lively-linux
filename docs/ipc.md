@@ -14,7 +14,7 @@ Lively Linux runs as three kinds of processes:
  second `lively` ── Activate ───┘      AutoPauseChanged, WallpaperUpdated,  └── one process per display
                     or Open            WallpaperDeleted,
                                        WallpaperPropertiesChanged,
-                                       SettingsChanged)
+                                       SettingsChanged, Quitting)
 ```
 
 - **lively** is a pure client. On start it takes the UI bus name (single instance), makes sure
@@ -24,7 +24,8 @@ Lively Linux runs as three kinds of processes:
   videos, web pages, website addresses and Lively packages, the export and deletion of wallpapers,
   the users' `LivelyProperties.json` values, the now-playing track of MPRIS players, the
   [power rules](#power-rules), the player processes and the [tray icon](#tray-icon). It keeps
-  running when the UI is closed.
+  running when the UI is closed, unless the **Close to system tray** setting is off
+  ([Single instance](#single-instance)). When it quits, an open UI exits too.
 - **Players** render one wallpaper on one display or, for a [span](#core1-methods-and-signals)
   wallpaper, one web page across all displays:
 
@@ -81,7 +82,7 @@ handlers in `lively.Core` and `lively`). The constants live in `lively.Common/Co
 | `GetWallpaperProperties` | `s` (display) → `s` (properties) | The `LivelyProperties.json` text of the wallpaper running on `display` (or `span`), with the user's values for that display ([the display's copy](#the-users-copy)). |
 | `SetWallpaperProperty` | `sss` (display, name, value) → | Sets property `name` from `value`, a JSON literal ([value types](#value-types); `null` presses a button), saves it in the display's copy (not for buttons) and sends the `lp_*` message to that display's player only. |
 | `ResetWallpaperProperties` | `s` (display) → | Replaces the display's copy with the wallpaper's own file and sends the player `lp_button` `lively_default_settings_reload` with `IsDefault:true`, so the page gets every default again. |
-| `Quit` | → | Closes the wallpapers (the layout is kept) and exits the daemon. |
+| `Quit` | → | Closes the wallpapers (the layout is kept) and exits the daemon. It sends `Quitting` first, so an open UI exits too. |
 | signal `WallpaperChanged` | `ss` (display, folder) | A wallpaper started, or closed when `folder` is `""`; `display` is `span` for a span wallpaper. Sent for every change, also for those made by other clients, restores and crashed players. |
 | signal `DisplaysChanged` | | The display list changed; call `GetDisplays`. |
 | signal `Error` | `ss` (display, message) | A player failed to load or exited unexpectedly (`span` for a span wallpaper). |
@@ -91,6 +92,7 @@ handlers in `lively.Core` and `lively`). The constants live in `lively.Common/Co
 | signal `WallpaperDeleted` | `s` (folder) | `DeleteWallpaper` deleted the wallpaper folder (absolute, no trailing `/`); remove its tile. Sent after the `WallpaperChanged(display, "")` signals of the displays it ran on. |
 | signal `WallpaperPropertiesChanged` | `s` (display) | A property of the wallpaper on `display` was set, a button pressed, or the properties were reset (by any client); call `GetWallpaperProperties`. |
 | signal `SettingsChanged` | `s` (settings) | `SetSettings` (by any client) replaced the settings; `settings` is the new JSON, the same text `GetSettings` returns ([Settings JSON](#settings-json)). Sent after every successful `SetSettings`, also when nothing changed, before its reply, and in the order of the calls; not sent for a `SetSettings` that failed. |
+| signal `Quitting` | | The daemon is stopping in order: `Quit`, the tray's Quit, or SIGTERM (`systemctl --user stop`, a logout). Sent first, before the tray icon and the wallpapers close; the daemon's bus name goes last, so clients see `Quitting` before the name loses its owner. The UI exits when it gets it ([Single instance](#single-instance)). Not sent when the daemon crashes or is killed (SIGKILL). |
 
 Rules:
 
@@ -155,7 +157,7 @@ Rules:
 `SettingsModel` serialized by Newtonsoft.Json, compact:
 
 ```json
-{"AppVersion":"1.0.0.0","Language":"en-US","Startup":false,"IsFirstRun":true,"WallpaperVolume":0,"AnimatedPreviews":true,"ShowTrayIcon":true,"PauseOnBattery":false,"PauseInPowerSaver":false}
+{"AppVersion":"1.0.0.0","Language":"en-US","Startup":false,"IsFirstRun":true,"WallpaperVolume":0,"AnimatedPreviews":true,"ShowTrayIcon":true,"CloseToTray":true,"PauseOnBattery":false,"PauseInPowerSaver":false}
 ```
 
 | Property | Default | Meaning |
@@ -166,15 +168,16 @@ Rules:
 | `IsFirstRun` | `true` in a new file | Not used yet. |
 | `WallpaperVolume` | `0` (muted) | Volume of every running wallpaper, 0-100. |
 | `AnimatedPreviews` | `true` | Library tiles play their animated preview while the pointer is over them. |
-| `ShowTrayIcon` | `true` | `lively-daemon` shows its [tray icon](#tray-icon). |
+| `ShowTrayIcon` | `true` | Not used since [Phase 6.5](../REVIVAL_PLAN.md#phase-65--close-to-system-tray-done): `lively-daemon` always shows its [tray icon](#tray-icon). Kept, so that files that have it still load and keep it. |
+| `CloseToTray` | `true` | Closing the UI window leaves `lively-daemon`, the wallpapers and the tray icon running. When `false`, closing it also quits `lively-daemon` ([Single instance](#single-instance)). |
 | `PauseOnBattery` | `false` | Every wallpaper is paused while the computer runs on battery ([Power rules](#power-rules)). |
 | `PauseInPowerSaver` | `false` | Every wallpaper is paused while the power-saver power profile is active ([Power rules](#power-rules)). |
 
 `SetSettings` replaces the whole object; missing properties get their defaults, so a client that
 changes one setting sends back what `GetSettings` returned with that one changed
 ([example](#examples-with-busctl)). The same holds for
-a `Settings.json` written by an older version: `AnimatedPreviews` and `ShowTrayIcon` are then
-`true`, `PauseOnBattery` and `PauseInPowerSaver` `false` (the defaults are set in `SettingsModel`'s
+a `Settings.json` written by an older version: `AnimatedPreviews`, `ShowTrayIcon` and `CloseToTray` are
+then `true`, `PauseOnBattery` and `PauseInPowerSaver` `false` (the defaults are set in `SettingsModel`'s
 initializers, and Newtonsoft.Json only sets the properties the file has).
 
 After an update, restart a `lively-daemon` that was already running (`Quit`, then start Lively or
@@ -185,8 +188,8 @@ the daemon again). The old daemon does not know the new properties: it drops the
 has a **Mute**/**Unmute** button and a 0-100 slider for it, and the Settings page has the same
 value on a slider of its own. A change is written 300 ms after the last slider move, or at once for
 the button; Unmute restores the last volume above 0, else 50. The Settings page's switches
-(**Start at login**, **Show tray icon**, **Pause on battery**, **Pause in power-saver mode**,
-**Animated previews**) are written when flipped.
+(**Start at login**, **Close to system tray**, **Pause on battery**, **Pause in power-saver mode**,
+**Animated previews**) are written when flipped. `ShowTrayIcon` has no switch since Phase 6.5.
 
 The UI keeps one copy of the settings for all its pages. Every write is `GetSettings`, then
 `SetSettings` of the same object with the one setting changed, one write at a time, so the pages
@@ -293,6 +296,17 @@ absolute-path wallpaper; `xdg-open` on the folder when no file manager answers),
   `ImportPackage`, addresses with `AddUrl`, everything else with `ImportVideo`. The first instance imports its own arguments the
   same way once the daemon is reachable. Other URI schemes are ignored. Without a session bus the
   UI starts anyway, without single-instance handling and without wallpapers.
+- **Closing the UI window:** with **Close to system tray** on (`CloseToTray`, the default) only
+  the UI exits; `lively-daemon`, the wallpapers and the tray icon stay. With it off, the UI calls
+  `Quit` as it exits (waiting at most 2 s for the reply), so the wallpapers and the tray icon go
+  too; the layout is kept, and the wallpapers come back on the next start. Only the user's close
+  counts: the title bar, Alt+F4 or the task bar (Avalonia's `WindowCloseReason.WindowClosing`).
+  A logout, a crash of the UI, the UI's own exit on `Quitting`, and a close while the daemon is not
+  reachable or its settings were never read leave the daemon running.
+- **Quitting the daemon:** on `Quitting` (`Quit` from any client, the tray's Quit, SIGTERM) an open
+  UI exits too, whatever **Close to system tray** says; it never calls `Quit` back. A daemon that
+  crashes sends nothing, nor does one from before Phase 6.5: the UI stays open with its pages
+  disabled until a daemon runs again.
 
 ## Start-up
 
@@ -317,7 +331,8 @@ running the old build until it exits (`Quit`).
   to 10 s for the name.
 - **Activated daemon:** with dbus-broker (Fedora) it runs as a transient systemd user unit named
   like `dbus-:1.2-io.github.lively_linux.Daemon@0.service`. It is not a child of the UI: closing the
-  UI or its terminal does not stop it. Its console output goes to the journal
+  UI's terminal does not stop it, and closing the UI stops it only with **Close to system tray** off
+  ([Single instance](#single-instance)). Its console output goes to the journal
   (`journalctl --user -f -u 'dbus-:*lively*'`); `daemon.log` is written as usual.
 - **Environment:** an activated daemon gets the environment of the systemd user manager
   (`systemctl --user show-environment`), not that of the UI. It needs `WAYLAND_DISPLAY`,
@@ -330,12 +345,14 @@ running the old build until it exits (`Quit`).
   stops both.
 - **Login:** the daemon writes `~/.config/autostart/io.github.lively_linux.Daemon.desktop` when the
   `Startup` setting is true and removes it when false, at start and on every settings change.
-  The entry starts `lively-daemon`, which restores the layout. The UI's Settings page has a
-  **Start at login** switch for it; `SetSettings` works too (example below).
+  The entry starts `lively-daemon`, which restores the layout and shows the tray icon; no window
+  opens. The UI's Settings page has a **Start at login** switch for it; `SetSettings` works too
+  (example below).
 
 ## Tray icon
 
-While the `ShowTrayIcon` setting is true, `lively-daemon` shows an icon in the system tray, as a
+`lively-daemon` shows an icon in the system tray whenever it runs (the `ShowTrayIcon` setting is not
+used since Phase 6.5), as a
 [StatusNotifierItem](https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/) with a
 [dbusmenu](../src/lively/lively.Ipc/dbus-xml/com.canonical.dbusmenu.xml) menu, served on the
 daemon's own bus connection (`lively.Core/Tray`):
@@ -358,8 +375,9 @@ daemon's own bus connection (`lively.Core/Tray`):
   a tray.
 - **Hiding:** a watcher forgets an item only when the item's bus name loses its owner; the daemon's
   connection and `io.github.lively_linux.Daemon` stay. That is why the item has a name of its own:
-  turning `ShowTrayIcon` off releases it and removes both objects, and turning it on takes a new
-  name and registers again.
+  when the daemon stops, it releases that name and removes both objects first, so the icon goes at
+  once. (Each show takes a new name; the code that showed and hid the icon with `ShowTrayIcon` is
+  kept, commented out, for when the setting comes back.)
 - **Icon:** `IconName` is found in the icon theme once `--install-user` put the PNG into
   `~/.local/share/icons/hicolor/256x256/apps`; builds that are not installed have the same PNG in
   `<build>/icons/hicolor/256x256/apps`, which `IconThemePath` points at. There is no `IconPixmap`.
@@ -401,7 +419,7 @@ daemon's own bus connection (`lively.Core/Tray`):
   | 2 | Pause wallpapers / Resume wallpapers | `SetPaused` with the other state |
   | 3 | Close all wallpapers (disabled while none runs) | `CloseAllWallpapers` |
   | 4 | (separator, `type` `separator`) | |
-  | 5 | Quit | `Quit` |
+  | 5 | Quit | `Quit` (an open UI exits too) |
 
 ```bash
 P=$(busctl --user status io.github.lively_linux.Daemon | sed -n 's/^PID=//p')
@@ -489,15 +507,15 @@ busctl --user call $D CloseWallpaper s DP-1
 busctl --user call $D SetWallpaper ss ~/.local/share/lively-wallpaper/library/wallpapers/aurora span   # all displays, web only
 busctl --user call $D CloseWallpaper s span
 busctl --user call $D GetSettings
-# SetSettings replaces every setting: the ones left out get their defaults (volume 0, previews and tray icon on,
-# power rules off)
+# SetSettings replaces every setting: the ones left out get their defaults (volume 0, previews and close to
+# tray on, power rules off)
 busctl --user call $D SetSettings s '{"Startup":true,"WallpaperVolume":0}'   # autostart at login, muted, the rest default
 # change one setting and keep the others (needs jq)
 S=$(busctl --user --json=short call $D GetSettings | jq -c '.data[0] | fromjson | .Language = "de-DE"')
 busctl --user call $D SetSettings s "$S"
 busctl --user monitor --match "type='signal',sender='io.github.lively_linux.Daemon',member='SettingsChanged'"
 #   … Member=SettingsChanged
-#   STRING "{"AppVersion":"1.0.0.0","Language":"en-US","Startup":true,"IsFirstRun":false,"WallpaperVolume":0,"AnimatedPreviews":true,"ShowTrayIcon":true,"PauseOnBattery":false,"PauseInPowerSaver":false}";
+#   STRING "{"AppVersion":"1.0.0.0","Language":"en-US","Startup":true,"IsFirstRun":false,"WallpaperVolume":0,"AnimatedPreviews":true,"ShowTrayIcon":true,"CloseToTray":true,"PauseOnBattery":false,"PauseInPowerSaver":false}";
 busctl --user call $D SetPaused b true
 busctl --user call $D GetPaused
 # b true
@@ -512,7 +530,7 @@ busctl --user --timeout=300 call $D ImportPackage s ~/Downloads/fluid.zip
 # s "/home/user/.local/share/lively-wallpaper/library/wallpapers/fluid-simulation"
 busctl --user --timeout=300 call $D ExportWallpaper ss ~/.local/share/lively-wallpaper/library/wallpapers/rain ~/rain.zip
 busctl --user call $D DeleteWallpaper s ~/.local/share/lively-wallpaper/library/wallpapers/rain
-busctl --user call $D Quit
+busctl --user call $D Quit                                   # sends Quitting; an open UI exits too
 busctl --user monitor io.github.lively_linux.Daemon          # watch calls and signals
 busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
     StartServiceByName su io.github.lively_linux.Daemon 0      # u 1 = started, u 2 = already running
