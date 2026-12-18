@@ -33,7 +33,7 @@ namespace lively.Core.Tray
         private readonly string objectPath;
         internal const string CannotOpenSummary = "Cannot open Lively";
         private const string InstallHint = "Run lively-daemon --install-user from the UI's build folder " +
-            "(src/lively/lively/bin/<configuration>/net10.0), then try again.";
+            "(src/lively/lively/bin/Debug/net10.0 or bin/Release/net10.0), then try again.";
 
         private readonly Func<PlayerLaunchInfo> resolve;
         private readonly Func<PlayerLaunchInfo, string?, Task<bool>> start;

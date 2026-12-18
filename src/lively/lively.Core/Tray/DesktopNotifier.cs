@@ -23,6 +23,7 @@ namespace lively.Core.Tray
         }
 
         /// <summary>Shows a notification with Lively's name and icon. Never throws: without a server it is only logged.</summary>
+        /// <param name="body">Plain text; escaped for servers that read the body as markup.</param>
         public async Task NotifyAsync(DBusConnection connection, string summary, string body)
         {
             try
@@ -32,7 +33,7 @@ namespace lively.Core.Tray
                     ["desktop-entry"] = Constants.DBus.UiBusName,
                 };
                 await new Notifications(connection, busName, NotificationsObjectPath)
-                    .NotifyAsync(AppName, 0, Constants.DBus.UiBusName, summary, body, [], hints, -1)
+                    .NotifyAsync(AppName, 0, Constants.DBus.UiBusName, summary, EscapeMarkup(body), [], hints, -1)
                     .WaitAsync(CallTimeout).ConfigureAwait(false);
             }
             catch (Exception e)
@@ -40,5 +41,12 @@ namespace lively.Core.Tray
                 Logger.Warn($"Cannot show the notification \"{summary}\": {e.Message}");
             }
         }
+
+        /// <summary>
+        /// The body as text in the spec's XML-like markup subset, which servers with the <c>body-markup</c> capability
+        /// (Plasma) read: <c>&amp;</c> first, then <c>&lt;</c> and <c>&gt;</c>. A server without it shows the entities as
+        /// they are, which the bodies here avoid by having none of these characters in their fixed text.
+        /// </summary>
+        internal static string EscapeMarkup(string text) => text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
     }
 }

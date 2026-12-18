@@ -466,7 +466,8 @@ daemon's own bus connection (`lively.Core/Tray`):
   found, or starting it fails, the daemon logs it and shows a desktop notification
   (`org.freedesktop.Notifications.Notify`: app name "Lively Wallpaper", icon
   `io.github.lively_linux.Lively`, summary "Cannot open Lively", and a body that says to run
-  `lively-daemon --install-user` from the UI's build folder); without a notification server that
+  `lively-daemon --install-user` from the UI's build folder, with `&`, `<` and `>` escaped as servers
+  with `body-markup`, such as Plasma, read the body as markup); without a notification server that
   failure is only logged. Middle click,
   `ContextMenu` and the wheel do nothing; the tray shows the menu itself.
 - **Menu:** the ids never change; labels and the enabled state follow the wallpapers, and the
