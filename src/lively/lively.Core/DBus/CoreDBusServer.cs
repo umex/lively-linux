@@ -86,6 +86,29 @@ namespace lively.Core.DBus
             return true;
         }
 
+        /// <summary>
+        /// Sends the Quitting signal, which tells clients that the daemon stops and releases its name next. It only
+        /// queues the message; a failure (a closed connection) is logged. Does nothing before a successful start or
+        /// after dispose.
+        /// </summary>
+        public void EmitQuitting()
+        {
+            var h = handler;
+            if (h == null)
+            {
+                return;
+            }
+            try
+            {
+                h.EmitQuitting();
+                Logger.Info("Sent Quitting.");
+            }
+            catch (Exception e)
+            {
+                Logger.Warn("Sending Quitting failed: " + e.Message);
+            }
+        }
+
         public async ValueTask DisposeAsync()
         {
             var h = handler;

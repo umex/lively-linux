@@ -55,6 +55,8 @@ namespace lively.Ipc
 
         public event EventHandler<SettingsModel>? SettingsChanged;
 
+        public event EventHandler? Quitting;
+
         public event EventHandler<bool>? AvailableChanged;
 
         public async Task ConnectAsync(CancellationToken ct = default)
@@ -98,6 +100,10 @@ namespace lively.Ipc
             ct.ThrowIfCancellationRequested();
             watchers.Add(await proxy.WatchSettingsChangedAsync(
                 json => Post(() => OnSettingsChanged(json)),
+                emitOnCapturedContext: false).ConfigureAwait(false));
+            ct.ThrowIfCancellationRequested();
+            watchers.Add(await proxy.WatchQuittingAsync(
+                () => Post(() => Quitting?.Invoke(this, EventArgs.Empty)),
                 emitOnCapturedContext: false).ConfigureAwait(false));
             ct.ThrowIfCancellationRequested();
             // A unique name cannot be watched (and never gets a new owner).

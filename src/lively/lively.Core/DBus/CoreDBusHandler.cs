@@ -351,6 +351,12 @@ namespace lively.Core.DBus
 
         #endregion
 
+        /// <summary>Sends Quitting; it does not wait for the bus.</summary>
+        public void EmitQuitting()
+        {
+            Connection.EmitQuitting(Path);
+        }
+
         #region signals (raised with the service lock held: emit only)
 
         private void OnWallpaperChanged(object? sender, WallpaperChangedEventArgs e)

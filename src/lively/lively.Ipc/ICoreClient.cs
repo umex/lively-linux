@@ -98,7 +98,7 @@ namespace lively.Ipc
         /// <param name="displayId">Display id, or "" for the primary display.</param>
         Task ResetWallpaperPropertiesAsync(string displayId);
 
-        /// <summary>Asks the daemon to close its wallpapers and exit.</summary>
+        /// <summary>Asks the daemon to close its wallpapers and exit; it raises <see cref="Quitting"/> first.</summary>
         Task QuitAsync();
 
         event EventHandler<CoreWallpaperChangedEventArgs>? WallpaperChanged;
@@ -127,6 +127,12 @@ namespace lively.Ipc
         /// settings. A signal whose JSON cannot be read is logged and dropped.
         /// </summary>
         event EventHandler<SettingsModel>? SettingsChanged;
+
+        /// <summary>
+        /// lively-daemon is stopping (Quit, the tray's Quit or SIGTERM) and releases its bus name next. Not raised when it
+        /// crashes, nor by a daemon from before this signal.
+        /// </summary>
+        event EventHandler? Quitting;
 
         /// <summary>
         /// After <see cref="ConnectAsync"/>: the core's bus name got an owner (true: lively-daemon started or restarted)

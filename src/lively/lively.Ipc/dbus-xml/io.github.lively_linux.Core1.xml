@@ -104,7 +104,13 @@
     <method name="ResetWallpaperProperties">
       <arg name="display" type="s" direction="in"/>
     </method>
+    <!-- closes the wallpapers, keeps the layout and exits; sends Quitting first -->
     <method name="Quit"/>
+    <!--
+      lively-daemon is stopping (Quit, the tray's Quit or SIGTERM) and releases its name next; an open UI closes too.
+      Not sent when it crashes.
+    -->
+    <signal name="Quitting"/>
     <!-- folder "" = closed -->
     <signal name="WallpaperChanged">
       <arg name="display" type="s"/>
