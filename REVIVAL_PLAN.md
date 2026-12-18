@@ -788,6 +788,14 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#single-instance)):
     leaves a mark (`PrivateBus`: activation on the session bus could start the user's installed
     daemon), the store's pending writes (`Intended`, `WaitForWritesAsync`, a failed write) and the
     close decision with a pending or failed write.
+  - Second review:
+    - A daemon whose stop ends while the launcher asks `GetStopping` answers `UnknownMethod`
+      (its object removed after the name), or the bus answers `NoReply` (its connection closed
+      first). Both used to count as running, with no daemon left. After an error the launcher now
+      checks whether the owner changed (in the watcher, which has the `NameOwnerChanged` that the
+      bus sends first, then with `GetNameOwner` in case a bus sends them the other way round), and
+      when it did, starts a daemon as usual. Tests: an owner that releases the name and then
+      answers `UnknownMethod`, and one that closes its connection without an answer.
 - Not tested automatically: the UI's own exit on `Quitting`, its wait for pending writes and its
   `Quit` on close (Avalonia's lifetime in `App`); that is the manual test.
 

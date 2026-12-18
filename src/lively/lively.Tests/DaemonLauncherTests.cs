@@ -144,4 +144,63 @@ public sealed class DaemonLauncherTests : IAsyncLifetime
 
         Assert.Empty(ownersAtSpawn);
     }
+
+    [DBusFact]
+    public async Task OwnerThatReleasesTheNameWhileAsked_ThenAnswersUnknownMethod_IsStarted()
+    {
+        // As a daemon whose stop ends during the call: the name goes, then its Core1 object.
+        var going = await ConnectAsync();
+        going.AddMethodHandler(new GoingOwner(busName, releaseName: true));
+        Assert.True(await going.TryRequestNameAsync(busName, RequestNameOptions.None));
+
+        Assert.True(await EnsureRunningAsync().WaitAsync(Timeout));
+
+        Assert.Equal([(string?)null], ownersAtSpawn);
+        Assert.False(await GetStoppingAsync());
+    }
+
+    [DBusFact]
+    public async Task OwnerThatExitsWhileAsked_WithoutAnAnswer_IsStarted()
+    {
+        // As a daemon whose connection closes before it answers: the bus answers NoReply.
+        var going = await ConnectAsync();
+        going.AddMethodHandler(new GoingOwner(busName, releaseName: false));
+        Assert.True(await going.TryRequestNameAsync(busName, RequestNameOptions.None));
+
+        Assert.True(await EnsureRunningAsync().WaitAsync(Timeout));
+
+        Assert.Equal([(string?)null], ownersAtSpawn);
+        Assert.False(await GetStoppingAsync());
+    }
+
+    /// <summary>
+    /// A Core1 object that goes away when called: it releases <paramref name="busName"/> and then answers UnknownMethod,
+    /// or, without <paramref name="releaseName"/>, closes its connection without an answer.
+    /// </summary>
+    private sealed class GoingOwner(string busName, bool releaseName) : IPathMethodHandler
+    {
+        public string Path => Constants.DBus.CoreObjectPath;
+
+        public bool HandlesChildPaths => false;
+
+        public ValueTask HandleMethodAsync(MethodContext context)
+        {
+            // No message is read while this runs, so the release waits for its reply elsewhere.
+            context.DisposesAsynchronously = true;
+            _ = Task.Run(async () =>
+            {
+                if (releaseName)
+                {
+                    await context.Connection.ReleaseNameAsync(busName);
+                    context.ReplyUnknownMethodError();
+                    context.Dispose();
+                }
+                else
+                {
+                    context.Connection.Dispose();
+                }
+            });
+            return ValueTask.CompletedTask;
+        }
+    }
 }
