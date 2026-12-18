@@ -131,6 +131,22 @@ public sealed class UiLauncherTests : IAsyncLifetime
     }
 
     [DBusFact]
+    public async Task Notification_Body_IsEscapedForMarkup()
+    {
+        var server = new FakeNotifications(await ConnectAsync(), "io.github.lively_linux.Test.N" + Guid.NewGuid().ToString("N"));
+        await server.StartAsync();
+        var ui = new PlayerLaunchInfo("/opt/a<b>&c/lively", []);
+        var launcher = Create(() => ui, starts: false, notify: new DesktopNotifier(server.BusName).NotifyAsync);
+
+        await launcher.OpenAsync(daemon, null);
+
+        var body = Assert.Single(server.Notified).Body;
+        Assert.StartsWith("/opt/a&lt;b&gt;&amp;c/lively could not be started. ", body);
+        Assert.Contains("(src/lively/lively/bin/Debug/net10.0 or bin/Release/net10.0)", body);
+        Assert.Equal("a &amp;lt; &lt;b&gt;", DesktopNotifier.EscapeMarkup("a &lt; <b>"));
+    }
+
+    [DBusFact]
     public async Task Notification_WithoutAServer_IsOnlyLogged()
     {
         var notifier = new DesktopNotifier("io.github.lively_linux.Test.None" + Guid.NewGuid().ToString("N"));
