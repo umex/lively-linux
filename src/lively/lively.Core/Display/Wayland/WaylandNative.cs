@@ -29,6 +29,30 @@ namespace lively.Core.Display.Wayland
         [LibraryImport(Lib)]
         public static partial void wl_display_disconnect(nint display);
 
+        // Reading without blocking, for the compositor watch (wayland-client-core.h, "wl_display_prepare_read").
+
+        [LibraryImport(Lib)]
+        public static partial int wl_display_get_fd(nint display);
+
+        /// <returns>0 when prepared, -1 while the default queue still has events to dispatch.</returns>
+        [LibraryImport(Lib)]
+        public static partial int wl_display_prepare_read(nint display);
+
+        /// <returns>0 on success, -1 on error (a compositor that closed the connection gives EPIPE).</returns>
+        [LibraryImport(Lib)]
+        public static partial int wl_display_read_events(nint display);
+
+        [LibraryImport(Lib)]
+        public static partial void wl_display_cancel_read(nint display);
+
+        /// <returns>Number of dispatched events, -1 on error.</returns>
+        [LibraryImport(Lib)]
+        public static partial int wl_display_dispatch_pending(nint display);
+
+        /// <returns>The last error's errno, 0 when there was none.</returns>
+        [LibraryImport(Lib)]
+        public static partial int wl_display_get_error(nint display);
+
         /// <returns>Number of dispatched events, -1 on error.</returns>
         [LibraryImport(Lib)]
         public static partial int wl_display_roundtrip(nint display);

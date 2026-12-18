@@ -60,12 +60,13 @@ namespace lively.Core
             }
             if (session.Type == SessionType.Wayland)
             {
-                // The first enumeration reuses the snapshot taken for the backend probe; later polls connect again.
+                // The first enumeration reuses the snapshot taken for the backend probe; later polls connect again. The watch
+                // keeps a connection of its own open, to notice a compositor restart.
                 var shared = 1;
                 return new WaylandDisplayManager(options.DisplayPollInterval, () =>
                     Interlocked.Exchange(ref shared, 0) == 1 && startup.Value is { } snapshot
                         ? snapshot.Displays
-                        : WaylandOutputEnumerator.Enumerate());
+                        : WaylandOutputEnumerator.Enumerate(), new WaylandCompositorWatch());
             }
             Logger.Warn($"No display enumeration for session {session}, using a single fake display {FallbackDisplaySpec}.");
             return new FakeDisplayManager(FallbackDisplaySpec);
