@@ -13,6 +13,10 @@ namespace lively.Tests;
 /// The tray icon on the session bus against a fake StatusNotifierWatcher under a private name, read by a client the way
 /// a system tray reads it. Each test has its own watcher name; the item names hold the test process's id.
 /// </summary>
+/// <remarks>
+/// The tests of the ShowTrayIcon setting are skipped since Phase 6.5, which shows the icon whatever the setting says. They
+/// still build, so they can come back with the setting.
+/// </remarks>
 public sealed class TrayIconTests : IAsyncLifetime
 {
     private readonly string watcherName = "io.github.lively_linux.Test.W" + Guid.NewGuid().ToString("N");
@@ -196,6 +200,37 @@ public sealed class TrayIconTests : IAsyncLifetime
     }
 
     [DBusFact]
+    public async Task ShowTrayIconOff_StillShowsTheItem()
+    {
+        var watcher = await StartWatcherAsync();
+
+        // Phase 6.5: the icon is shown whenever the daemon runs, whatever ShowTrayIcon says.
+        await StartTrayAsync(showTrayIcon: false);
+
+        Assert.True(tray.IsShown);
+        Assert.Equal([tray.ItemName + "/StatusNotifierItem"], watcher.Items);
+        Assert.Equal("Lively Wallpaper", await Item(tray.ItemName!).GetTitleAsync());
+    }
+
+    [DBusFact]
+    public async Task SettingsChanged_DoesNotHideTheItem()
+    {
+        var watcher = await StartWatcherAsync();
+        await StartTrayAsync();
+        var shownAs = tray.ItemName!;
+
+        settings.Replace(new SettingsModel { ShowTrayIcon = false });
+        settings.Replace(new SettingsModel { ShowTrayIcon = true });
+
+        // Nothing to wait for: a hide or a new show would be under way within this time.
+        await Task.Delay(300);
+        Assert.Equal(shownAs, tray.ItemName);
+        Assert.True(await HasOwnerAsync(shownAs));
+        Assert.Equal([shownAs + "/StatusNotifierItem"], watcher.Items);
+        Assert.Equal([shownAs], watcher.Registrations.Select(r => r.Service));
+    }
+
+    [DBusFact(Skip = "ShowTrayIcon is not used since Phase 6.5")]
     public async Task Setting_HidesAndShowsTheItem()
     {
         var watcher = await StartWatcherAsync();
@@ -219,7 +254,7 @@ public sealed class TrayIconTests : IAsyncLifetime
         Assert.Equal("Lively Wallpaper", await Item(again).GetTitleAsync());
     }
 
-    [DBusFact]
+    [DBusFact(Skip = "ShowTrayIcon is not used since Phase 6.5")]
     public async Task HiddenAtStart_RegistersNothing_UntilTheSettingIsOn()
     {
         var watcher = await StartWatcherAsync();
