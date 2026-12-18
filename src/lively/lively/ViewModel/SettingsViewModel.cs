@@ -77,13 +77,22 @@ namespace lively
             set { SetSetting(ref _animatedPreviews, value, s => s.AnimatedPreviews, (s, v) => s.AnimatedPreviews = v); }
         }
 
-        private bool _showTrayIcon = true;
-        /// <summary>The ShowTrayIcon setting, for lively-daemon's tray icon.</summary>
-        public bool ShowTrayIcon
+        private bool _closeToTray = true;
+        /// <summary>The CloseToTray setting: when false, closing the window also quits lively-daemon (see App).</summary>
+        public bool CloseToTray
         {
-            get { return _showTrayIcon; }
-            set { SetSetting(ref _showTrayIcon, value, s => s.ShowTrayIcon, (s, v) => s.ShowTrayIcon = v); }
+            get { return _closeToTray; }
+            set { SetSetting(ref _closeToTray, value, s => s.CloseToTray, (s, v) => s.CloseToTray = v); }
         }
+
+        // Phase 6.5: ShowTrayIcon is not used for now; see REVIVAL_PLAN.md.
+        // private bool _showTrayIcon = true;
+        // /// <summary>The ShowTrayIcon setting, for lively-daemon's tray icon.</summary>
+        // public bool ShowTrayIcon
+        // {
+        //     get { return _showTrayIcon; }
+        //     set { SetSetting(ref _showTrayIcon, value, s => s.ShowTrayIcon, (s, v) => s.ShowTrayIcon = v); }
+        // }
 
         private bool _pauseOnBattery;
         /// <summary>The PauseOnBattery setting: lively-daemon pauses the wallpapers while on battery.</summary>
@@ -165,7 +174,9 @@ namespace lively
             {
                 Startup = s.Startup;
                 AnimatedPreviews = s.AnimatedPreviews;
-                ShowTrayIcon = s.ShowTrayIcon;
+                CloseToTray = s.CloseToTray;
+                // Phase 6.5: ShowTrayIcon is not used for now; see REVIVAL_PLAN.md.
+                // ShowTrayIcon = s.ShowTrayIcon;
                 PauseOnBattery = s.PauseOnBattery;
                 PauseInPowerSaver = s.PauseInPowerSaver;
             }

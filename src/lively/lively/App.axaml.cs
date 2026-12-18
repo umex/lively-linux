@@ -24,12 +24,18 @@ namespace lively
         /// <summary>Time lively-daemon has to take its bus name after it was started.</summary>
         private static readonly TimeSpan DaemonStartTimeout = TimeSpan.FromSeconds(10);
 
+        /// <summary>Bound for the calls to lively-daemon while the UI exits.</summary>
+        private static readonly TimeSpan ExitCallTimeout = TimeSpan.FromSeconds(2);
+
         /// <summary>
         /// Application services, available once framework initialization has completed.
         /// </summary>
         public static IServiceProvider Services { get; private set; } = null!;
 
         private ApplicationActivationHandler? activationHandler;
+        // Set by the main window's Closing event (see CloseBehavior), read on exit. UI thread only.
+        private bool quitDaemonOnExit;
+        private bool exiting;
 
         public override void Initialize()
         {
@@ -47,6 +53,12 @@ namespace lively
             {
                 desktop.MainWindow = Services.GetRequiredService<MainWindow>();
                 PassStartupToken(desktop.MainWindow);
+                desktop.MainWindow.Closing += OnMainWindowClosing;
+                if (Services.GetService<ICoreClient>() is { } core)
+                {
+                    // Raised off the UI thread, once the library has connected the client.
+                    core.Quitting += (_, _) => Dispatcher.UIThread.Post(() => OnDaemonQuitting(desktop));
+                }
                 if (connection != null)
                 {
                     // Created here, on the UI thread, so Activate and Open run on Avalonia's dispatcher.
@@ -128,15 +140,62 @@ namespace lively
             }
         }
 
+        /// <summary>Decides whether this close quits lively-daemon on exit; only the user's close can.</summary>
+        private void OnMainWindowClosing(object? sender, WindowClosingEventArgs e)
+        {
+            var settings = Services.GetRequiredService<SettingsStore>();
+            quitDaemonOnExit = CloseBehavior.QuitsDaemon(e.CloseReason, settings.IsAvailable, settings.Current);
+            if (quitDaemonOnExit)
+            {
+                Logger.Info("Window closed with Close to system tray off: lively-daemon quits too.");
+            }
+        }
+
+        /// <summary>
+        /// lively-daemon stops (Quit, the tray's Quit or SIGTERM): the UI ends with it. The window then closes as
+        /// <see cref="WindowCloseReason.ApplicationShutdown"/>, so this never calls Quit back.
+        /// </summary>
+        private void OnDaemonQuitting(IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            if (exiting)
+            {
+                return;
+            }
+            Logger.Info("lively-daemon is quitting: closing the UI.");
+            desktop.Shutdown();
+        }
+
         private void OnExit()
         {
+            exiting = true;
             if (activationHandler != null)
             {
                 activationHandler.Connection.RemoveMethodHandler(activationHandler.Path);
             }
             if (Services.GetService<ICoreClient>() is { } client)
             {
-                client.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(2));
+                if (quitDaemonOnExit)
+                {
+                    QuitDaemon(client);
+                }
+                client.DisposeAsync().AsTask().Wait(ExitCallTimeout);
+            }
+        }
+
+        /// <summary>Calls Quit and waits for the reply for at most <see cref="ExitCallTimeout"/>; a failure is logged.</summary>
+        private static void QuitDaemon(ICoreClient client)
+        {
+            try
+            {
+                // On the thread pool: the reply must not need the UI thread, which waits here.
+                if (!Task.Run(client.QuitAsync).Wait(ExitCallTimeout))
+                {
+                    Logger.Warn($"lively-daemon did not answer Quit within {ExitCallTimeout.TotalSeconds:0} s.");
+                }
+            }
+            catch (AggregateException e)
+            {
+                Logger.Error("Asking lively-daemon to quit failed: " + e.InnerException?.Message);
             }
         }
     }
