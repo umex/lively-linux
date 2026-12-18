@@ -25,7 +25,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Templates and icon for the install-user option (UserInstaller); also copied into referencing projects. -->
+    <InternalsVisibleTo Include="lively.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Templates (the systemd unit's in data/systemd) and icon for the install-user option (UserInstaller); also copied into referencing projects. -->
     <None Include="data\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- The same icon as an icon theme for the tray icon's IconThemePath, so builds that are not installed show it. -->
     <None Include="data\io.github.lively_linux.Lively.png" Link="icons\hicolor\256x256\apps\io.github.lively_linux.Lively.png" CopyToOutputDirectory="PreserveNewest" />

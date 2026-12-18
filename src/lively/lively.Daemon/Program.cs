@@ -125,6 +125,8 @@ namespace lively.Daemon
                         Console.WriteLine("Nothing to remove.");
                     }
                 }
+                // The unit before the bus: activation through systemd looks it up.
+                Console.WriteLine(installer.ReloadSystemd());
                 await ReloadBusConfigAsync().ConfigureAwait(false);
                 return DaemonExitCode.Success;
             }
