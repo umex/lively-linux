@@ -26,7 +26,16 @@ namespace lively.Models
         /// True when lively-daemon shows its icon in the system tray. On by default; a settings file written before this
         /// setting existed also gets true.
         /// </summary>
+        /// <remarks>
+        /// Not used since Phase 6.5: lively-daemon always shows its icon. Kept so that settings files still load and keep
+        /// the value.
+        /// </remarks>
         public bool ShowTrayIcon { get; set; } = true;
+        /// <summary>
+        /// True when closing the UI window leaves lively-daemon and the wallpapers running; false when it also quits
+        /// lively-daemon. On by default; a settings file written before this setting existed also gets true.
+        /// </summary>
+        public bool CloseToTray { get; set; } = true;
         /// <summary>
         /// True when lively-daemon pauses every wallpaper while the computer runs on battery (UPower's OnBattery). Off by
         /// default, also for a settings file written before this setting existed.
