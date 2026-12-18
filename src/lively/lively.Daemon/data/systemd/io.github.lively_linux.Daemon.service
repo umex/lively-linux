@@ -1,7 +1,8 @@
 [Unit]
 Description=Lively Wallpaper daemon
 # Stopped with the graphical session (at logout), so a new login starts a daemon of its own. Neither line makes the
-# unit wait for or need graphical-session.target: it also starts where the target is never active.
+# unit need graphical-session.target (After= only orders a start behind one of the target that is queued): it also
+# starts where the target is never active.
 PartOf=graphical-session.target
 After=graphical-session.target
 
