@@ -703,6 +703,34 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#power-rules)):
     reach the UI thread by different routes, so the older reply can win; `IsPaused` has the same
     pattern. It needs the reasons to change during `InitializeAsync`.
 
+### Phase 6.5 — Close to system tray
+
+Decided on 2026-12-18.
+
+The daemon and the UI feel too disconnected. With the tray icon off, the daemon can run all session
+with no window and nothing on screen.
+
+- **Show tray icon** (`ShowTrayIcon`): the switch is hidden on the Settings page, and the code that
+  uses the setting is commented out. Whether this upstream (Windows) setting makes sense on Linux is
+  not decided yet. The property stays in `SettingsModel`, so existing `Settings.json` files still
+  load.
+- **Close to system tray** (`CloseToTray`, new, on by default): a switch on the Settings page. While
+  it is on, closing the UI window leaves the daemon, the wallpapers and the tray icon running, as
+  today.
+- Tray icon: the daemon shows it whenever it runs.
+- Closing the UI window with Close to system tray off: the UI calls Core1 `Quit` before it exits.
+  - The daemon closes the wallpapers, keeps the layout and exits, as `Quit` does today, so the
+    wallpapers come back on the next start.
+  - A UI crash is not a close and leaves the daemon running.
+- Quit: the tray's Quit, or any Core1 `Quit`, also closes an open UI window, so Quit ends Lively.
+  Today the UI stays open with its pages disabled.
+- Start at login: unchanged. The autostart entry starts only `lively-daemon`, so no window opens,
+  and the tray icon is visible.
+- One pull request.
+- This changes what [5.3](#53-settings-page-done) and [5.4](#54-tray-icon-in-the-daemon-done) say
+  about `ShowTrayIcon`: the **Show tray icon** switch, and the icon shown only while the setting is
+  true.
+
 ### Phase 7 — More desktops
 
 - `lively-player-mpv` on other `wlr-layer-shell` compositors (Hyprland, Sway, COSMIC, niri):
