@@ -104,7 +104,7 @@
     <method name="ResetWallpaperProperties">
       <arg name="display" type="s" direction="in"/>
     </method>
-    <!-- closes the wallpapers, keeps the layout and exits; sends Quitting first -->
+    <!-- closes the wallpapers, keeps the layout and exits; marks the daemon stopping and sends Quitting before the reply -->
     <method name="Quit"/>
     <!--
       true from the start of the daemon's orderly stop (just before Quitting) until its name goes: a client that finds

@@ -713,6 +713,60 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
     }
 
     [DBusFact]
+    public async Task Quit_IsStoppingAndHasSentQuitting_WhenItsReplyArrives()
+    {
+        await StartAsync();
+        var server = disposables.OfType<CoreDBusServer>().First();
+        var core = new Core1(await ConnectAsync(), busName, Constants.DBus.CoreObjectPath);
+        var quitting = 0;
+        var displaysChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Not on a captured context: Tmds runs these on its receive loop, in the order of the messages, so a signal
+        // sent before a reply is seen before the call returns.
+        using var quittingWatch = await core.WatchQuittingAsync(() => { Interlocked.Increment(ref quitting); },
+            emitOnCapturedContext: false);
+        using var displaysWatch = await core.WatchDisplaysChangedAsync(() => { displaysChanged.TrySetResult(); },
+            emitOnCapturedContext: false);
+        Assert.False(await core.GetStoppingAsync());
+
+        // The test's quit action does not stop the server: only Quit itself marks it.
+        await core.QuitAsync();
+
+        Assert.Equal(1, Volatile.Read(ref quitting));
+        Assert.True(await core.GetStoppingAsync());
+
+        // As lively-daemon's stop does next: Quitting is not sent again. A later signal shows that none came.
+        server.MarkStopping();
+        displays.SetDisplays(FakeDisplayManager.Parse("DP-1:1920x1080@0,0"));
+        await displaysChanged.Task.WaitAsync(Timeout);
+        Assert.Equal(1, Volatile.Read(ref quitting));
+        await Wait.UntilAsync(() => Volatile.Read(ref quitCalls) == 1, "quit action");
+    }
+
+    [DBusFact]
+    public async Task MarkStopping_SendsQuittingOnce()
+    {
+        // SIGTERM: the stop marks the daemon without a Quit call.
+        await StartAsync();
+        var server = disposables.OfType<CoreDBusServer>().First();
+        var core = new Core1(await ConnectAsync(), busName, Constants.DBus.CoreObjectPath);
+        var quitting = 0;
+        var displaysChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var quittingWatch = await core.WatchQuittingAsync(() => { Interlocked.Increment(ref quitting); },
+            emitOnCapturedContext: false);
+        using var displaysWatch = await core.WatchDisplaysChangedAsync(() => { displaysChanged.TrySetResult(); },
+            emitOnCapturedContext: false);
+
+        server.MarkStopping();
+        server.MarkStopping();
+
+        Assert.True(await core.GetStoppingAsync());
+        displays.SetDisplays(FakeDisplayManager.Parse("DP-1:1920x1080@0,0"));
+        await displaysChanged.Task.WaitAsync(Timeout);
+        Assert.Equal(1, Volatile.Read(ref quitting));
+        Assert.Equal(0, Volatile.Read(ref quitCalls));
+    }
+
+    [DBusFact]
     public async Task SecondServer_DoesNotGetTheName()
     {
         await StartAsync();

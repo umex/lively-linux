@@ -796,6 +796,13 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#single-instance)):
       bus sends first, then with `GetNameOwner` in case a bus sends them the other way round), and
       when it did, starts a daemon as usual. Tests: an owner that releases the name and then
       answers `UnknownMethod`, and one that closes its connection without an answer.
+    - `Quit` replied before the daemon was marked stopping, which only happened in the host's
+      `StopAsync`, so for a few milliseconds a client with the reply could still get `GetStopping`
+      false. Core1 `Quit` now marks the daemon and sends `Quitting` before its reply; the tray's
+      Quit does the same before it stops the host, and SIGTERM still does it at the top of
+      `StopAsync`. Only the first of these marks and sends, so `Quitting` goes out once. Tests:
+      `GetStopping` is true and `Quitting` was seen when the `Quit` reply arrives, and a second
+      mark sends nothing.
 - Not tested automatically: the UI's own exit on `Quitting`, its wait for pending writes and its
   `Quit` on close (Avalonia's lifetime in `App`); that is the manual test.
 

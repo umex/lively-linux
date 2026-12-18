@@ -120,7 +120,7 @@ namespace lively.Daemon
                 Logger.Error("Starting the now-playing service failed: " + e);
             }
 
-            tray = new TrayIcon(wallpaperService, settingsService, new UiLauncher(), lifetime.StopApplication, Path.Combine(AppContext.BaseDirectory, "icons"));
+            tray = new TrayIcon(wallpaperService, settingsService, new UiLauncher(), QuitFromTray, Path.Combine(AppContext.BaseDirectory, "icons"));
             try
             {
                 await tray.StartAsync(connection).ConfigureAwait(false);
@@ -162,7 +162,8 @@ namespace lively.Daemon
 
             Logger.Info("Stopping.");
             // Before anything closes: an open UI closes with the daemon, and a UI that starts now waits for this daemon
-            // to go (GetStopping) before it starts a new one. Only queued: it never holds up the stop.
+            // to go (GetStopping) before it starts a new one. Core1 Quit and the tray's Quit did this already; SIGTERM
+            // does it here. Only queued: it never holds up the stop.
             server.MarkStopping();
             settingsService.SettingsChanged -= OnSettingsChanged;
             // First, so the icon goes away at once and its menu is not used while the wallpapers close.
@@ -318,9 +319,21 @@ namespace lively.Daemon
             lifetime.StopApplication();
         }
 
+        /// <summary>Core1 Quit, after its reply: Core1 marked the daemon stopping before the reply.</summary>
         private void Quit()
         {
             Logger.Info("Quit requested over D-Bus.");
+            lifetime.StopApplication();
+        }
+
+        /// <summary>
+        /// The tray's Quit. As for Core1 Quit, the daemon is stopping (and Quitting sent) from the request on, not only
+        /// once the host calls StopAsync.
+        /// </summary>
+        private void QuitFromTray()
+        {
+            Logger.Info("Quit requested from the tray icon.");
+            server?.MarkStopping();
             lifetime.StopApplication();
         }
 
