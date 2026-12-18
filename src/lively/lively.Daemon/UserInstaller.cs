@@ -170,7 +170,7 @@ namespace lively.Daemon
                 if (!read)
                 {
                     return $"The systemd user manager does not read units from {unitDir} (its XDG_DATA_HOME differs): not " +
-                        "reloading it. D-Bus activation through systemd will not find the unit there.";
+                        "reloading it (activation through systemd only finds units in the manager's own folders).";
                 }
                 var reload = systemctl(["--user", "daemon-reload"]);
                 return reload.ExitCode == 0
