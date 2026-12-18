@@ -312,6 +312,17 @@ absolute-path wallpaper; `xdg-open` on the folder when no file manager answers),
   Where the session ends by asking each window to close, Avalonia reports `WindowClosing`, so with
   **Close to system tray** off the logout counts as the user's close and the UI calls `Quit`. That
   is harmless: the session ends anyway, and the layout is kept for the next login.
+- **Logout and the daemon:** the systemd user manager outlives a logout, and so did an activated
+  daemon before Phase 6.5's manual test fixes: it lost its compositor and still owned its bus name
+  at the next login, so the autostart daemon exited (already running) and no wallpaper came back.
+  The activated daemon now runs as the unit `io.github.lively_linux.Daemon.service`, which is
+  `PartOf=graphical-session.target` ([Start-up](#start-up)): the logout stops it with SIGTERM, which
+  keeps the layout, and the next login's daemon (autostart, activation or the UI) restores it. The
+  autostart entry's daemon is stopped the same way on Plasma, whose xdg-autostart generator makes
+  its unit part of the graphical session. A daemon that outlives its compositor anyway (a session
+  without `graphical-session.target`, a daemon started by hand) starts the wallpapers again when a
+  compositor answers on the same `WAYLAND_DISPLAY` ([Start-up](#start-up), "Compositor restart"),
+  and keeps the bus name meanwhile.
 - **Quitting the daemon:** on `Quitting` (`Quit` from any client, the tray's Quit, SIGTERM) an open
   UI exits too, whatever **Close to system tray** says; it never calls `Quit` back. A daemon that
   crashes sends nothing, nor does one from before Phase 6.5: the UI stays open with its pages
@@ -323,18 +334,28 @@ absolute-path wallpaper; `xdg-open` on the folder when no file manager answers),
 
 | File | Purpose |
 | --- | --- |
-| `~/.local/share/dbus-1/services/io.github.lively_linux.Daemon.service` | D-Bus activation file: the session bus starts `lively-daemon` on demand. |
+| `~/.local/share/dbus-1/services/io.github.lively_linux.Daemon.service` | D-Bus activation file: the session bus starts `lively-daemon` on demand. `SystemdService=` names the unit below; `Exec=` is for a bus that starts services itself (`dbus-run-session`). |
+| `~/.local/share/systemd/user/io.github.lively_linux.Daemon.service` | systemd user unit for the activated daemon: `PartOf=` and `After=graphical-session.target`, `Type=dbus` with `BusName=io.github.lively_linux.Daemon`, `KillMode=mixed` (SIGTERM to the daemon only; it closes its players itself), `ExecStart=` in systemd's quoting (`%%`, `$$`). It has no `[Install]` section: only activation starts it. |
 | `~/.local/share/icons/hicolor/256x256/apps/io.github.lively_linux.Lively.png` | The icon in the user's icon theme, which the tray icon names. |
 | `~/.local/share/applications/io.github.lively_linux.Lively.desktop` | Application launcher for the UI (`Exec=… %U`, video MIME types, icon from the build's `data/` folder). Only written when `lively` is in the same folder as the daemon. |
 
 When the `Startup` setting is true it also rewrites the autostart entry (below) for this build.
-It then asks the bus to reload its configuration, so activation works at once. `$XDG_DATA_HOME`
-and `$XDG_CONFIG_HOME` replace `~/.local/share` and `~/.config` when set.
-`lively-daemon --uninstall-user` removes these files and the autostart entry. Both commands are
-idempotent and need no running daemon. `Exec=` is the apphost of the build that ran the command
-(or `dotnet <dll>` with an absolute `dotnet` when there is no executable apphost): run it again
-after building into another folder (Debug/Release, another checkout). A running daemon keeps
-running the old build until it exits (`Quit`).
+It then runs `systemctl --user daemon-reload` and asks the bus to reload its configuration, so
+activation works at once. The reload of the user manager is skipped, with a message, when
+systemctl is not on PATH or when the manager does not read units from the folder written (its
+`UnitPath` property, `systemctl --user show -p UnitPath`, does not list it, for example for an
+install into a temporary `$XDG_DATA_HOME`); a failure is reported and is not fatal.
+`$XDG_DATA_HOME` and `$XDG_CONFIG_HOME` replace `~/.local/share` and `~/.config` when set.
+`lively-daemon --uninstall-user` removes these files and the autostart entry, and reloads the same
+way. Both commands are idempotent and need no running daemon. `Exec=` is the apphost of the build
+that ran the command (or `dotnet <dll>` with an absolute `dotnet` when there is no executable
+apphost): run it again after building into another folder (Debug/Release, another checkout). A
+running daemon keeps running the old build until it exits (`Quit`).
+
+An install from before Phase 6.5's manual test fixes has no unit and an activation file without
+`SystemdService=`: run `lively-daemon --install-user` again from the UI's build folder
+(`src/lively/lively/bin/<configuration>/net10.0/`), so the launcher is written too, and `Quit` the
+running daemon.
 
 - **UI start:** when the daemon name has no owner, the UI calls `StartServiceByName` and waits up
   to 10 s for the name. When it has one, the UI asks it `GetStopping` at its unique name (which the
@@ -347,11 +368,20 @@ running the old build until it exits (`Quit`).
   longer owns it, the UI starts one as above; when it still does, it counts as running (a daemon
   from before Phase 6.5). Only one daemon owns the name at a time, so two never share the displays
   or the web players' profiles.
-- **Activated daemon:** with dbus-broker (Fedora) it runs as a transient systemd user unit named
-  like `dbus-:1.2-io.github.lively_linux.Daemon@0.service`. It is not a child of the UI: closing the
-  UI's terminal does not stop it, and closing the UI stops it only with **Close to system tray** off
-  ([Single instance](#single-instance)). Its console output goes to the journal
-  (`journalctl --user -f -u 'dbus-:*lively*'`); `daemon.log` is written as usual.
+- **Activated daemon:** on a bus with systemd activation (dbus-broker on Fedora, or dbus-daemon
+  started by systemd) it runs as the unit `io.github.lively_linux.Daemon.service`, named by
+  `SystemdService=`; an older activation file without it gave a transient unit named like
+  `dbus-:1.2-io.github.lively_linux.Daemon@0.service`, which a logout did not stop. It is not a
+  child of the UI: closing the UI's terminal does not stop it, and closing the UI stops it only
+  with **Close to system tray** off ([Single instance](#single-instance)). Its console output goes
+  to the journal (`journalctl --user -f -u io.github.lively_linux.Daemon`); `daemon.log` is written
+  as usual. `systemctl --user status io.github.lively_linux.Daemon` shows it, and
+  `systemctl --user stop io.github.lively_linux.Daemon` stops it like `Quit`.
+- **Graphical session:** the unit is `PartOf=graphical-session.target`, so it stops (SIGTERM) when
+  the target does, at logout, and `After=` it, so a start at login waits for the target's start
+  job. Neither makes it need the target: where `graphical-session.target` is never active (some
+  compositors start no systemd session), the unit starts all the same, but is not stopped at
+  logout either.
 - **Environment:** an activated daemon gets the environment of the systemd user manager
   (`systemctl --user show-environment`), not that of the UI. It needs `WAYLAND_DISPLAY`,
   `XDG_SESSION_TYPE` and `XDG_CURRENT_DESKTOP` (Plasma exports them), and finds `ffmpeg`/`ffprobe`
@@ -363,9 +393,25 @@ running the old build until it exits (`Quit`).
   stops both.
 - **Login:** the daemon writes `~/.config/autostart/io.github.lively_linux.Daemon.desktop` when the
   `Startup` setting is true and removes it when false, at start and on every settings change.
-  The entry starts `lively-daemon`, which restores the layout and shows the tray icon; no window
-  opens. The UI's Settings page has a **Start at login** switch for it; `SetSettings` works too
-  (example below).
+  The entry starts `lively-daemon` directly (not through the unit), which restores the layout and
+  shows the tray icon; no window opens. On Plasma the xdg-autostart generator runs it as
+  `app-io.github.lively_linux.Daemon@autostart.service`, which is part of the graphical session too.
+  The UI's Settings page has a **Start at login** switch for it; `SetSettings` works too (example
+  below).
+- **Compositor restart:** when the compositor goes away, the players exit (Qt's "The Wayland
+  connection broke", mpv's lost connection, "output … was removed"), and their layout entries stay.
+  The Wayland display manager keeps a connection of its own open, never used, and checks it at
+  every poll (5 s): a compositor that exits closes it. That is needed because a plain connect
+  cannot tell: KWin's wrapper (`kwin_wayland_wrapper`) keeps the socket through a KWin restart, so
+  enumerating during or after one works and gives the same displays. After the watch's connection
+  was closed, or after an enumeration failed (no compositor), the first enumeration that works
+  raises the displays-changed event even when the displays are the same, and the restore starts
+  every layout entry without a player, paused when the user's pause or a power rule says so. The
+  event can come before the dying players' exits are handled, while they are still listed, so an
+  unexpected exit also refreshes the displays at once and restores the wallpapers when the
+  compositor changed since that player started. A player that crashes while its compositor is
+  fine stays stopped, as before: no restart loop. A compositor that never comes back (a logout
+  without `graphical-session.target`) is polled on quietly, logged as an error once.
 
 ## Tray icon
 
@@ -403,15 +449,25 @@ daemon's own bus connection (`lively.Core/Tray`):
   the daemon calls `org.freedesktop.Application.Activate` on it, with the XDG activation token that
   Plasma sent first (`ProvideXdgActivationToken`) as `activation-token`; the item handles its calls
   one at a time in the order they came, so `Activate` always finds the token sent just before it.
-  Otherwise it starts the `lively` next to `lively-daemon` (the UI's build folder holds both) with
-  the token as `XDG_ACTIVATION_TOKEN`, and without the daemon's `DESKTOP_STARTUP_ID` and the
+  Otherwise it starts the UI, found in this order: `lively` next to `lively-daemon` (the UI's build
+  folder holds both); the program of the installed launcher `io.github.lively_linux.Lively.desktop`
+  in `$XDG_DATA_HOME/applications`, then in each `$XDG_DATA_DIRS/applications` (default
+  `/usr/local/share:/usr/share`), when that program exists and is executable (its `Exec=` read per
+  the Desktop Entry spec: string escapes, then quoting, field codes such as `%U` dropped, `%%` a
+  `%`); `lively` on PATH. The launcher is what finds the UI for a daemon in its own build folder
+  (`lively.Daemon/bin/…`, which the activation file or the autostart entry can name). It starts the
+  UI with the token as `XDG_ACTIVATION_TOKEN`, and without the daemon's `DESKTOP_STARTUP_ID` and the
   variables systemd set for the daemon's unit (`INVOCATION_ID`, `JOURNAL_STREAM`, `SYSTEMD_EXEC_PID`,
   `MEMORY_PRESSURE_WATCH`, `MEMORY_PRESSURE_WRITE`). A daemon that runs as a systemd unit (D-Bus
   activation, autostart) starts it through `systemd-run --user --scope`, so the UI does not end with
   the daemon's unit. systemd-run becomes the UI, so a non-zero exit within 2 s is taken as
   systemd-run failing: the daemon logs it and starts the UI directly. Without systemd-run on PATH
-  it starts the UI directly and warns that quitting the daemon ends the UI too. A daemon built on
-  its own, without the UI next to it, logs that it cannot start the UI. Middle click,
+  it starts the UI directly and warns that quitting the daemon ends the UI too. When no UI is
+  found, or starting it fails, the daemon logs it and shows a desktop notification
+  (`org.freedesktop.Notifications.Notify`: app name "Lively Wallpaper", icon
+  `io.github.lively_linux.Lively`, summary "Cannot open Lively", and a body that says to run
+  `lively-daemon --install-user` from the UI's build folder); without a notification server that
+  failure is only logged. Middle click,
   `ContextMenu` and the wheel do nothing; the tray shows the menu itself.
 - **Menu:** the ids never change; labels and the enabled state follow the wallpapers, and the
   daemon sends `ItemsPropertiesUpdated` for the entries that changed (and `NewToolTip`) when the
