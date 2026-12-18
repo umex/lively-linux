@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using lively.Core.Wallpapers;
 using lively.Daemon;
 
@@ -25,7 +26,21 @@ public sealed class UserInstallerTests : IDisposable
 
     private UserInstaller Create(PlayerLaunchInfo? daemon = null, PlayerLaunchInfo? ui = null, bool withUi = true)
     {
-        return new UserInstaller(dataHome, configHome, DataDir, daemon ?? Daemon, withUi ? ui ?? Ui : null);
+        // No systemctl: nothing here may reach the user's systemd manager.
+        return new UserInstaller(dataHome, configHome, DataDir, daemon ?? Daemon, withUi ? ui ?? Ui : null, systemctl: null);
+    }
+
+    /// <summary>An installer whose systemctl is a fake that records its calls and lists these unit folders.</summary>
+    private UserInstaller CreateWithSystemctl(ConcurrentQueue<string> calls, string unitPath, int showExitCode = 0, int reloadExitCode = 0)
+    {
+        return new UserInstaller(dataHome, configHome, DataDir, Daemon, Ui, args =>
+        {
+            var line = string.Join(' ', args);
+            calls.Enqueue(line);
+            return line == "--user show --property=UnitPath --value"
+                ? new SystemctlResult(showExitCode, unitPath + "\n")
+                : new SystemctlResult(reloadExitCode, reloadExitCode == 0 ? "" : "Failed to reload daemon: Access denied");
+        });
     }
 
     private static string ValueOf(string file, string key)
@@ -40,13 +55,15 @@ public sealed class UserInstallerTests : IDisposable
         var written = Create().Install();
 
         var service = Path.Combine(dataHome, "dbus-1", "services", "io.github.lively_linux.Daemon.service");
+        var unit = Path.Combine(dataHome, "systemd", "user", "io.github.lively_linux.Daemon.service");
         var icon = Path.Combine(dataHome, "icons", "hicolor", "256x256", "apps", "io.github.lively_linux.Lively.png");
         var launcher = Path.Combine(dataHome, "applications", "io.github.lively_linux.Lively.desktop");
-        Assert.Equal([service, icon, launcher], written);
+        Assert.Equal([service, unit, icon, launcher], written);
 
         Assert.Equal("[D-BUS Service]", File.ReadLines(service).First());
         Assert.Equal("io.github.lively_linux.Daemon", ValueOf(service, "Name"));
         Assert.Equal("\"/opt/my apps/lively-daemon\"", ValueOf(service, "Exec"));
+        Assert.Equal("io.github.lively_linux.Daemon.service", ValueOf(service, "SystemdService"));
 
         Assert.Equal("[Desktop Entry]", File.ReadLines(launcher).First());
         Assert.Equal("Lively Wallpaper", ValueOf(launcher, "Name"));
@@ -55,7 +72,29 @@ public sealed class UserInstallerTests : IDisposable
         var launcherIcon = ValueOf(launcher, "Icon");
         Assert.True(Path.IsPathRooted(launcherIcon));
         Assert.True(File.Exists(launcherIcon), launcherIcon);
-        Assert.DoesNotContain("@", File.ReadAllText(service) + File.ReadAllText(launcher));
+        Assert.DoesNotContain("@", File.ReadAllText(service) + File.ReadAllText(unit) + File.ReadAllText(launcher));
+    }
+
+    [Fact]
+    public void Install_WritesTheSystemdUnit_PartOfTheGraphicalSession()
+    {
+        var installer = Create(daemon: new PlayerLaunchInfo("/opt/my apps/lively-daemon", ["--log=100%", "$HOME"]));
+
+        installer.Install();
+
+        Assert.Equal(Path.Combine(dataHome, "systemd", "user", "io.github.lively_linux.Daemon.service"), installer.UnitPath);
+        Assert.Equal("[Unit]", File.ReadLines(installer.UnitPath).First());
+        Assert.Equal("graphical-session.target", ValueOf(installer.UnitPath, "PartOf"));
+        Assert.Equal("graphical-session.target", ValueOf(installer.UnitPath, "After"));
+        Assert.Equal("dbus", ValueOf(installer.UnitPath, "Type"));
+        Assert.Equal("io.github.lively_linux.Daemon", ValueOf(installer.UnitPath, "BusName"));
+        Assert.Equal("mixed", ValueOf(installer.UnitPath, "KillMode"));
+        // systemd's own quoting: % and $ doubled.
+        Assert.Equal("\"/opt/my apps/lively-daemon\" --log=100%% $$HOME", ValueOf(installer.UnitPath, "ExecStart"));
+        Assert.DoesNotContain("Requires=", File.ReadAllText(installer.UnitPath));
+        Assert.DoesNotContain("[Install]", File.ReadAllText(installer.UnitPath));
+        // The D-Bus activation file keeps Exec= for a bus that starts services itself.
+        Assert.Equal("\"/opt/my apps/lively-daemon\" --log=100% \"\\$HOME\"", ValueOf(installer.ServicePath, "Exec"));
     }
 
     [Fact]
@@ -63,7 +102,7 @@ public sealed class UserInstallerTests : IDisposable
     {
         var installer = Create(withUi: false);
 
-        Assert.Equal([installer.ServicePath, installer.ThemeIconPath], installer.Install());
+        Assert.Equal([installer.ServicePath, installer.UnitPath, installer.ThemeIconPath], installer.Install());
         Assert.False(File.Exists(installer.LauncherPath));
     }
 
@@ -157,34 +196,43 @@ public sealed class UserInstallerTests : IDisposable
 
         var removed = installer.Uninstall();
 
-        Assert.Equal([installer.ServicePath, installer.ThemeIconPath, installer.LauncherPath, installer.AutostartPath], removed);
+        Assert.Equal([installer.ServicePath, installer.UnitPath, installer.ThemeIconPath, installer.LauncherPath, installer.AutostartPath], removed);
         Assert.All(removed, p => Assert.False(File.Exists(p), p));
         Assert.Empty(installer.Uninstall());
     }
 
     [Fact]
-    public void QuoteExec_QuotesAPathWithASpace()
+    public void ReloadSystemd_WhenTheManagerReadsTheUnitFolder_ReloadsIt()
     {
-        Assert.Equal("\"/opt/my apps/lively-daemon\"", UserInstaller.QuoteExec(Daemon));
-        Assert.Equal("\"/opt/my apps/lively-daemon\"", UserInstaller.QuoteExec(Daemon, desktopEntry: false));
+        var calls = new ConcurrentQueue<string>();
+        var installer = CreateWithSystemctl(calls, "/etc/systemd/user " + Path.Combine(dataHome, "systemd", "user") + "/ /usr/lib/systemd/user");
+
+        Assert.Equal("Reloaded the systemd user manager.", installer.ReloadSystemd());
+
+        Assert.Equal(["--user show --property=UnitPath --value", "--user daemon-reload"], calls);
     }
 
     [Fact]
-    public void QuoteExec_DotnetForm_IsUnquoted()
+    public void ReloadSystemd_WhenTheManagerDoesNotReadTheUnitFolder_LeavesItAlone()
     {
-        var launch = new PlayerLaunchInfo("/usr/lib64/dotnet/dotnet", ["/home/me/lively/lively-daemon.dll"]);
+        var calls = new ConcurrentQueue<string>();
+        var installer = CreateWithSystemctl(calls, "/home/someone/.local/share/systemd/user /usr/lib/systemd/user");
 
-        Assert.Equal("/usr/lib64/dotnet/dotnet /home/me/lively/lively-daemon.dll", UserInstaller.QuoteExec(launch));
+        Assert.Contains("does not read units from " + Path.Combine(dataHome, "systemd", "user"), installer.ReloadSystemd());
+
+        Assert.Equal(["--user show --property=UnitPath --value"], calls);
     }
 
     [Fact]
-    public void QuoteExec_EscapesReservedCharacters()
+    public void ReloadSystemd_Failures_AreReportedNotThrown()
     {
-        var launch = new PlayerLaunchInfo("/opt/a\"b$c`d\\e", ["100%", ""]);
+        var calls = new ConcurrentQueue<string>();
+        var unitDir = Path.Combine(dataHome, "systemd", "user");
 
-        // Service files: shell-style quoting only.
-        Assert.Equal("\"/opt/a\\\"b\\$c\\`d\\\\e\" 100% \"\"", UserInstaller.QuoteExec(launch, desktopEntry: false));
-        // Desktop entries: then backslashes doubled (string escape) and % doubled.
-        Assert.Equal("\"/opt/a\\\\\"b\\\\$c\\\\`d\\\\\\\\e\" 100%% \"\"", UserInstaller.QuoteExec(launch));
+        Assert.Contains("exited with code 1", CreateWithSystemctl(calls, unitDir, showExitCode: 1).ReloadSystemd());
+        Assert.Contains("Access denied", CreateWithSystemctl(calls, unitDir, reloadExitCode: 1).ReloadSystemd());
+        var throwing = new UserInstaller(dataHome, configHome, DataDir, Daemon, Ui, _ => throw new TimeoutException("too slow"));
+        Assert.Contains("too slow", throwing.ReloadSystemd());
+        Assert.Contains("not on PATH", Create().ReloadSystemd());
     }
 }

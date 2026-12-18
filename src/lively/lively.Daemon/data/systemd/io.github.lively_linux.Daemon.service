@@ -1,0 +1,13 @@
+[Unit]
+Description=Lively Wallpaper daemon
+# Stopped with the graphical session (at logout), so a new login starts a daemon of its own. Neither line makes the
+# unit wait for or need graphical-session.target: it also starts where the target is never active.
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=io.github.lively_linux.Daemon
+ExecStart=@EXEC@
+# SIGTERM to lively-daemon only: it closes its players itself; what is left once it has exited is killed.
+KillMode=mixed

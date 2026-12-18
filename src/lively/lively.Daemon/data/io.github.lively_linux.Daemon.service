@@ -1,3 +1,4 @@
 [D-BUS Service]
 Name=io.github.lively_linux.Daemon
 Exec=@EXEC@
+SystemdService=io.github.lively_linux.Daemon.service

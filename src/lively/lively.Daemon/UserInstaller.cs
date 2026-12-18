@@ -1,13 +1,15 @@
 using System.Diagnostics;
 using System.Text;
 using lively.Common;
+using lively.Core.Desktop;
 using lively.Core.Wallpapers;
 
 namespace lively.Daemon
 {
     /// <summary>
     /// Per-user desktop integration, written from the templates in the daemon's <c>data</c> directory:
-    /// the D-Bus activation file (<c>&lt;dataHome&gt;/dbus-1/services</c>), the icon in the user's hicolor theme
+    /// the D-Bus activation file (<c>&lt;dataHome&gt;/dbus-1/services</c>), the systemd user unit it names
+    /// (<c>&lt;dataHome&gt;/systemd/user</c>, stopped with the graphical session), the icon in the user's hicolor theme
     /// (<c>&lt;dataHome&gt;/icons/hicolor/256x256/apps</c>, found by name by the tray), the application launcher
     /// (<c>&lt;dataHome&gt;/applications</c>) and the login autostart entry (<c>&lt;configHome&gt;/autostart</c>).
     /// Every operation is idempotent; directories are created as needed.
@@ -20,13 +22,13 @@ namespace lively.Daemon
         public const string LauncherFileName = Constants.DBus.UiBusName + ".desktop";
         public const string AutostartFileName = Constants.DBus.DaemonBusName + ".desktop";
         public const string IconFileName = Constants.DBus.UiBusName + ".png";
-
-        // Desktop Entry spec, "The Exec key": arguments containing these must be quoted.
-        private const string ReservedChars = " \t\n\"'\\><~|&;$*?#()`";
+        /// <summary>The systemd user unit; its template is in the <c>systemd</c> folder, as it has the activation file's name.</summary>
+        public const string UnitFileName = Constants.DBus.DaemonBusName + ".service";
 
         private readonly string dataDir;
         private readonly PlayerLaunchInfo daemon;
         private readonly PlayerLaunchInfo? ui;
+        private readonly Func<IReadOnlyList<string>, SystemctlResult>? systemctl;
 
         /// <param name="dataHome">$XDG_DATA_HOME.</param>
         /// <param name="configHome">$XDG_CONFIG_HOME.</param>
@@ -38,17 +40,28 @@ namespace lively.Daemon
         /// PATH when a file is written, because the bus and the session start programs without our PATH.
         /// </remarks>
         public UserInstaller(string dataHome, string configHome, string dataDir, PlayerLaunchInfo daemon, PlayerLaunchInfo? ui)
+            : this(dataHome, configHome, dataDir, daemon, ui, FindOnPath("systemctl") is { } tool ? args => RunSystemctl(tool, args) : null)
+        {
+        }
+
+        /// <param name="systemctl">Runs <c>systemctl</c> with these arguments; null when it is not on PATH.</param>
+        internal UserInstaller(string dataHome, string configHome, string dataDir, PlayerLaunchInfo daemon, PlayerLaunchInfo? ui,
+            Func<IReadOnlyList<string>, SystemctlResult>? systemctl)
         {
             this.dataDir = dataDir;
             this.daemon = daemon;
             this.ui = ui;
+            this.systemctl = systemctl;
             ServicePath = Path.Combine(dataHome, "dbus-1", "services", ServiceFileName);
+            UnitPath = Path.Combine(dataHome, "systemd", "user", UnitFileName);
             LauncherPath = Path.Combine(dataHome, "applications", LauncherFileName);
             AutostartPath = Path.Combine(configHome, "autostart", AutostartFileName);
             ThemeIconPath = Path.Combine(dataHome, "icons", "hicolor", "256x256", "apps", IconFileName);
         }
 
         public string ServicePath { get; }
+
+        public string UnitPath { get; }
 
         public string LauncherPath { get; }
 
@@ -60,7 +73,7 @@ namespace lively.Daemon
         /// <summary>The copy of <see cref="IconPath"/> in the user's hicolor icon theme (a 256×256 PNG).</summary>
         public string ThemeIconPath { get; }
 
-        /// <summary>Writes the activation file, the theme icon and, unless no UI was given, the launcher.</summary>
+        /// <summary>Writes the activation file, the unit, the theme icon and, unless no UI was given, the launcher.</summary>
         /// <returns>The files written.</returns>
         /// <exception cref="IOException">
         /// A template or the icon is missing, a bare host name is not on PATH, or a file cannot be written.
@@ -68,8 +81,11 @@ namespace lively.Daemon
         public IReadOnlyList<string> Install()
         {
             var written = new List<string>();
-            WriteFile(ServicePath, Render(ServiceFileName, ("@EXEC@", QuoteExec(WithAbsoluteFileName(daemon), desktopEntry: false))));
+            var daemonLaunch = WithAbsoluteFileName(daemon);
+            WriteFile(ServicePath, Render(ServiceFileName, ("@EXEC@", ExecLine.Quote(daemonLaunch, ExecSyntax.DBusService))));
             written.Add(ServicePath);
+            WriteFile(UnitPath, Render(Path.Combine("systemd", UnitFileName), ("@EXEC@", ExecLine.Quote(daemonLaunch, ExecSyntax.SystemdUnit))));
+            written.Add(UnitPath);
             if (!File.Exists(IconPath))
             {
                 throw new FileNotFoundException("Icon not found: " + IconPath, IconPath);
@@ -78,19 +94,20 @@ namespace lively.Daemon
             written.Add(ThemeIconPath);
             if (ui != null)
             {
-                WriteFile(LauncherPath, Render(LauncherFileName, ("@UI_EXEC@", QuoteExec(WithAbsoluteFileName(ui))), ("@ICON@", EscapeValue(IconPath))));
+                WriteFile(LauncherPath, Render(LauncherFileName, ("@UI_EXEC@", ExecLine.Quote(WithAbsoluteFileName(ui), ExecSyntax.DesktopEntry)),
+                    ("@ICON@", EscapeValue(IconPath))));
                 written.Add(LauncherPath);
                 UpdateDesktopDatabase();
             }
             return written;
         }
 
-        /// <summary>Removes the activation file, the theme icon, the launcher and the autostart entry.</summary>
+        /// <summary>Removes the activation file, the unit, the theme icon, the launcher and the autostart entry.</summary>
         /// <returns>The files that existed and were removed.</returns>
         public IReadOnlyList<string> Uninstall()
         {
             var removed = new List<string>();
-            foreach (var path in new[] { ServicePath, ThemeIconPath, LauncherPath, AutostartPath })
+            foreach (var path in new[] { ServicePath, UnitPath, ThemeIconPath, LauncherPath, AutostartPath })
             {
                 if (File.Exists(path))
                 {
@@ -119,7 +136,7 @@ namespace lively.Daemon
                 }
                 return null;
             }
-            if (WriteFile(AutostartPath, Render(AutostartFileName, ("@EXEC@", QuoteExec(WithAbsoluteFileName(daemon))))))
+            if (WriteFile(AutostartPath, Render(AutostartFileName, ("@EXEC@", ExecLine.Quote(WithAbsoluteFileName(daemon), ExecSyntax.DesktopEntry)))))
             {
                 Logger.Info("Wrote the autostart entry " + AutostartPath);
             }
@@ -127,37 +144,71 @@ namespace lively.Daemon
         }
 
         /// <summary>
-        /// Command line for an <c>Exec=</c> key. Arguments that are empty or contain reserved characters are
-        /// double-quoted, with <c>"</c>, <c>`</c>, <c>$</c> and <c>\</c> backslash-escaped inside.
+        /// After <see cref="Install"/> or <see cref="Uninstall"/>: <c>systemctl --user daemon-reload</c>, so the user
+        /// manager sees the new or removed unit, when systemctl is on PATH and the manager reads units from
+        /// <see cref="UnitPath"/>'s folder (its own <c>$XDG_DATA_HOME</c> may differ from this process's). Never throws.
         /// </summary>
-        /// <param name="desktopEntry">
-        /// True for a .desktop file: <c>%</c> becomes <c>%%</c> and backslashes are doubled (the string escape
-        /// is applied before the quoting rule). False for a D-Bus .service file, whose <c>Exec=</c> is parsed
-        /// shell-style without further escaping.
-        /// </param>
-        public static string QuoteExec(PlayerLaunchInfo launch, bool desktopEntry = true)
+        /// <returns>What was done, for the console.</returns>
+        public string ReloadSystemd()
         {
-            ArgumentNullException.ThrowIfNull(launch);
-            var line = string.Join(' ', new[] { launch.FileName }.Concat(launch.Arguments).Select(QuoteArgument));
-            return desktopEntry ? line.Replace("\\", "\\\\").Replace("%", "%%") : line;
+            if (systemctl == null)
+            {
+                return "systemctl is not on PATH: not reloading the systemd user manager.";
+            }
+            var unitDir = NormalizeDir(Path.GetDirectoryName(UnitPath)!);
+            try
+            {
+                var show = systemctl(["--user", "show", "--property=UnitPath", "--value"]);
+                if (show.ExitCode != 0)
+                {
+                    return $"Cannot ask the systemd user manager for its unit folders (systemctl exited with code {show.ExitCode}): " +
+                        "not reloading it." + Detail(show.Output);
+                }
+                var read = show.Output.Split((char[])[' ', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(Path.IsPathRooted)
+                    .Any(dir => NormalizeDir(dir) == unitDir);
+                if (!read)
+                {
+                    return $"The systemd user manager does not read units from {unitDir} (its XDG_DATA_HOME differs): not " +
+                        "reloading it. D-Bus activation through systemd will not find the unit there.";
+                }
+                var reload = systemctl(["--user", "daemon-reload"]);
+                return reload.ExitCode == 0
+                    ? "Reloaded the systemd user manager."
+                    : $"systemctl --user daemon-reload exited with code {reload.ExitCode}." + Detail(reload.Output);
+            }
+            catch (Exception e)
+            {
+                return "Cannot reload the systemd user manager: " + e.Message;
+            }
+
+            static string Detail(string output) => string.IsNullOrWhiteSpace(output) ? "" : " " + output.Trim();
         }
 
-        private static string QuoteArgument(string arg)
+        private static string NormalizeDir(string dir) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir));
+
+        /// <summary>Runs systemctl with a timeout; its output and error output together.</summary>
+        private static SystemctlResult RunSystemctl(string tool, IReadOnlyList<string> args)
         {
-            if (arg.Length > 0 && arg.IndexOfAny(ReservedChars.ToCharArray()) < 0)
+            var psi = new ProcessStartInfo(tool)
             {
-                return arg;
-            }
-            var sb = new StringBuilder("\"");
-            foreach (var c in arg)
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            foreach (var arg in args)
             {
-                if (c is '"' or '`' or '$' or '\\')
-                {
-                    sb.Append('\\');
-                }
-                sb.Append(c);
+                psi.ArgumentList.Add(arg);
             }
-            return sb.Append('"').ToString();
+            using var process = Process.Start(psi) ?? throw new IOException("systemctl did not start.");
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(10_000))
+            {
+                process.Kill();
+                throw new TimeoutException("systemctl " + string.Join(' ', args) + " did not finish in 10 s.");
+            }
+            return new SystemctlResult(process.ExitCode, output.GetAwaiter().GetResult() + error.GetAwaiter().GetResult());
         }
 
         /// <summary>Desktop Entry string escapes for a plain value such as <c>Icon=</c>.</summary>
@@ -270,4 +321,8 @@ namespace lively.Daemon
             }
         }
     }
+
+    /// <summary>A finished systemctl run.</summary>
+    /// <param name="Output">Its output and error output.</param>
+    public sealed record SystemctlResult(int ExitCode, string Output);
 }
