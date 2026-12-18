@@ -26,7 +26,10 @@ namespace lively.Core.DBus
         private CoreDBusHandler? handler;
         private string? busName;
 
-        /// <param name="quit">Called (on the thread pool) when a client calls Quit.</param>
+        /// <param name="quit">
+        /// Called (on the thread pool) when a client calls Quit, after the reply. The daemon is marked stopping and
+        /// Quitting is sent before the reply (see <see cref="MarkStopping"/>).
+        /// </param>
         /// <param name="importer">Serves ImportVideo.</param>
         /// <param name="webImporter">Serves ImportWeb and AddUrl.</param>
         /// <param name="library">Serves ImportPackage, ExportWallpaper and DeleteWallpaper.</param>
@@ -88,27 +91,14 @@ namespace lively.Core.DBus
 
         /// <summary>
         /// Marks the daemon as stopping, so that GetStopping returns true until the name goes, then sends the Quitting
-        /// signal, which tells clients that the daemon stops and releases its name next. It only queues the message; a
-        /// failure (a closed connection) is logged. Does nothing before a successful start or after dispose.
+        /// signal, which tells clients that the daemon stops and releases its name next. Only the first call does so,
+        /// whether it comes from here or from Core1 Quit, which marks the daemon before its reply. It only queues the
+        /// message; a failure (a closed connection) is logged. Does nothing before a successful start or after dispose.
         /// </summary>
         public void MarkStopping()
         {
-            var h = handler;
-            if (h == null)
-            {
-                return;
-            }
-            // First: a client that gets Quitting and starts a new daemon at once finds this one stopping.
-            h.MarkStopping();
-            try
-            {
-                h.EmitQuitting();
-                Logger.Info("Sent Quitting.");
-            }
-            catch (Exception e)
-            {
-                Logger.Warn("Sending Quitting failed: " + e.Message);
-            }
+            // The flag first: a client that gets Quitting and starts a new daemon at once finds this one stopping.
+            handler?.MarkStopping();
         }
 
         public async ValueTask DisposeAsync()

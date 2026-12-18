@@ -29,8 +29,8 @@ namespace lively.Core.DBus
         private readonly WallpaperPropertiesService propertiesService;
         private readonly Action quit;
         private bool attached;
-        // Set once by MarkStopping, read by GetStopping on any thread.
-        private volatile bool stopping;
+        // 1 from the first MarkStopping on; read by GetStopping on any thread.
+        private int stopping;
 
         public CoreDBusHandler(DBusConnection connection, string path, IWallpaperService wallpaperService,
             IDisplayManager displayManager, ISettingsService settingsService, VideoImporter importer,
@@ -273,6 +273,8 @@ namespace lively.Core.DBus
         public ValueTask QuitAsync()
         {
             Logger.Info("D-Bus Quit.");
+            // Before the reply: a client that has it finds the daemon stopping, and got Quitting first.
+            MarkStopping();
             // After the reply has been sent.
             ThreadPool.QueueUserWorkItem(_ => quit());
             return ValueTask.CompletedTask;
@@ -281,7 +283,7 @@ namespace lively.Core.DBus
         /// <summary>Reads only the flag: it answers until the name goes, while the services close.</summary>
         public ValueTask<bool> GetStoppingAsync()
         {
-            return ValueTask.FromResult(stopping);
+            return ValueTask.FromResult(Volatile.Read(ref stopping) != 0);
         }
 
         protected override void HandleException(MethodContext context, Exception ex)
@@ -359,16 +361,25 @@ namespace lively.Core.DBus
 
         #endregion
 
-        /// <summary>GetStopping returns true from now on.</summary>
+        /// <summary>
+        /// The first call makes GetStopping return true, then sends Quitting; later calls do nothing. Sending only queues
+        /// the message; a failure (a closed connection) is logged.
+        /// </summary>
         public void MarkStopping()
         {
-            stopping = true;
-        }
-
-        /// <summary>Sends Quitting; it does not wait for the bus.</summary>
-        public void EmitQuitting()
-        {
-            Connection.EmitQuitting(Path);
+            if (Interlocked.Exchange(ref stopping, 1) != 0)
+            {
+                return;
+            }
+            try
+            {
+                Connection.EmitQuitting(Path);
+                Logger.Info("Sent Quitting.");
+            }
+            catch (Exception e)
+            {
+                Logger.Warn("Sending Quitting failed: " + e.Message);
+            }
         }
 
         #region signals (raised with the service lock held: emit only)
