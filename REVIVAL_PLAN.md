@@ -703,7 +703,7 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#power-rules)):
     reach the UI thread by different routes, so the older reply can win; `IsPaused` has the same
     pattern. It needs the reasons to change during `InitializeAsync`.
 
-### Phase 6.5 — Close to system tray
+### Phase 6.5 — Close to system tray (done)
 
 Decided on 2026-12-18.
 
@@ -730,6 +730,42 @@ with no window and nothing on screen.
 - This changes what [5.3](#53-settings-page-done) and [5.4](#54-tray-icon-in-the-daemon-done) say
   about `ShowTrayIcon`: the **Show tray icon** switch, and the icon shown only while the setting is
   true.
+
+Notes on what was built (details in [docs/ipc.md](docs/ipc.md#single-instance)):
+
+- Settings: `CloseToTray`, on by default, also for older files and a `SetSettings` JSON without it.
+  `ShowTrayIcon` stays in `SettingsModel` and in the JSON; its doc says it is not used.
+- `ShowTrayIcon` is commented out, each place marked "Phase 6.5", so it can come back by
+  uncommenting: in `TrayIcon` (the read at start, the `SettingsChanged` subscription and the read in
+  its handler; `wanted` is always true) and on the Settings page (the switch row in the XAML and the
+  view-model property). Showing, hiding and following the watcher are unchanged; dispose still hides
+  the icon.
+- D-Bus: a new signal `Quitting`, without arguments. `DaemonService.StopAsync` sends it first, before
+  the tray icon, the power rules and the wallpapers close, through `CoreDBusServer.EmitQuitting`,
+  which only queues the message and logs a failure. Every orderly stop goes through `StopAsync`:
+  Core1 `Quit`, the tray's Quit (`StopApplication`) and SIGTERM. The bus name is released last, so a
+  client gets `Quitting` before the name loses its owner. A crash or SIGKILL sends nothing.
+  `CoreClient` and `ICoreClient` have a `Quitting` event.
+- UI: a **Close to system tray** switch in the General section, where **Show tray icon** was,
+  written like the other switches. `App` follows the main window's `Closing` event:
+  `CloseBehavior.QuitsDaemon` says yes only for `WindowCloseReason.WindowClosing` (the title bar,
+  Alt+F4, the task bar, or the client-side close button, which calls `Close()`), while the
+  `SettingsStore` has the settings and `CloseToTray` is false. Then `App.OnExit` calls `Quit` on the
+  thread pool and waits at most 2 s for the reply, before it disposes the client as before; a
+  failure is logged and the UI exits anyway.
+- UI on `Quitting`: `App` posts `desktop.Shutdown()` to the UI thread. In Avalonia 12.1.6 that closes
+  the window with `WindowCloseReason.ApplicationShutdown` (checked in the source: a title-bar close
+  on X11 reports `WindowClosing`, `Shutdown()` reports `ApplicationShutdown`, a session end
+  `OSShutdown`), so the UI never calls `Quit` back. A `Quitting` that comes while the UI already
+  exits is ignored.
+- Tests: the close decision for every close reason, with the core available or not, the settings
+  unknown and `CloseToTray` on or off; the `CloseToTray` defaults; the Settings page switch (load,
+  write keeping the other settings, a change from another client, a failed write); the tray icon
+  shown with `ShowTrayIcon` false and not hidden by a settings change (the two tests of the setting
+  are skipped, so they still build); `Quitting` before the name goes, on `Quit` over the bus and
+  from a real `lively-daemon` on `Quit` and on SIGTERM.
+- Not tested automatically: the UI's own exit on `Quitting` and its `Quit` on close (Avalonia's
+  lifetime in `App`); that is the manual test.
 
 ### Phase 7 — More desktops
 
