@@ -818,8 +818,9 @@ public sealed class WallpaperServiceTests : IDisposable
         Assert.All(factory.Created.Skip(2), p => Assert.False(p.IsExited));
         Assert.Equal(2, errors.Count);
 
-        // The new players started under the new compositor: a crash of theirs stays stopped.
-        factory.Created[2].SimulateExit();
+        // The new players started under the new compositor: a crash of theirs stays stopped. The two exits are handled
+        // in either order, and so the new players are created: DP-1's is found by its display.
+        factory.Created.Skip(2).Single(p => p.Screen.Id == "DP-1").SimulateExit();
         await Wait.UntilAsync(() => service.ExitsHandled == 3, "third exit handled");
         Assert.Equal([("DP-2", waves)], Running(service));
         Assert.Equal(4, factory.Created.Count);
