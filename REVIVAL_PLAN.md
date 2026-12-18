@@ -764,8 +764,32 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#single-instance)):
   shown with `ShowTrayIcon` false and not hidden by a settings change (the two tests of the setting
   are skipped, so they still build); `Quitting` before the name goes, on `Quit` over the bus and
   from a real `lively-daemon` on `Quit` and on SIGTERM.
-- Not tested automatically: the UI's own exit on `Quitting` and its `Quit` on close (Avalonia's
-  lifetime in `App`); that is the manual test.
+- Review fixes:
+  - A UI started while the daemon stops no longer stays disabled. The daemon marks itself stopping
+    just before it sends `Quitting`, and a new Core1 method `GetStopping` returns that.
+    `DaemonLauncher` asks an owner of the name at its unique name (never activated); one that is
+    stopping gets up to 15 s to release the name, and then a daemon is started as usual. A daemon
+    without the method counts as not stopping. The name is still released last, only now before
+    the Core1 object is removed, so `GetStopping` answers until the name goes.
+  - `CoreClient.QuitAsync` builds its message itself, with `NO_AUTO_START` (the generated proxy
+    sets no flags): a daemon that just went is not started by activation only to quit.
+  - The close decision moved to `App.OnExit`. It first waits at most 1 s for settings writes that
+    are still pending, running the UI thread's queued jobs meanwhile (the writes continue there),
+    then decides with `SettingsStore.Intended`: the settings with the changes of the pending writes
+    applied to a copy. A failed write is no longer pending, so the value before it counts.
+  - docs/ipc.md: where a session ends by asking windows to close, a logout counts as the user's
+    close and quits the daemon with **Close to system tray** off; that is harmless. No logout
+    detection was added.
+  - Tests: the launcher against Core1 servers under a test name (stopping, then gone: a new one is
+    started; stopping and staying: failure; running; an owner without `GetStopping`), `GetStopping`
+    already true for a client that gets `Quitting`, a real daemon quit with a player that takes 2 s
+    to close (the dummy's new `--dummy-close-delay`, passed on from `LivelyInfo.json`) and a new one
+    activated during its stop, `Quit` with no owner on a private `dbus-daemon` whose activation file
+    leaves a mark (`PrivateBus`: activation on the session bus could start the user's installed
+    daemon), the store's pending writes (`Intended`, `WaitForWritesAsync`, a failed write) and the
+    close decision with a pending or failed write.
+- Not tested automatically: the UI's own exit on `Quitting`, its wait for pending writes and its
+  `Quit` on close (Avalonia's lifetime in `App`); that is the manual test.
 
 ### Phase 7 — More desktops
 

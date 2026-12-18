@@ -82,7 +82,8 @@ handlers in `lively.Core` and `lively`). The constants live in `lively.Common/Co
 | `GetWallpaperProperties` | `s` (display) → `s` (properties) | The `LivelyProperties.json` text of the wallpaper running on `display` (or `span`), with the user's values for that display ([the display's copy](#the-users-copy)). |
 | `SetWallpaperProperty` | `sss` (display, name, value) → | Sets property `name` from `value`, a JSON literal ([value types](#value-types); `null` presses a button), saves it in the display's copy (not for buttons) and sends the `lp_*` message to that display's player only. |
 | `ResetWallpaperProperties` | `s` (display) → | Replaces the display's copy with the wallpaper's own file and sends the player `lp_button` `lively_default_settings_reload` with `IsDefault:true`, so the page gets every default again. |
-| `Quit` | → | Closes the wallpapers (the layout is kept) and exits the daemon. It sends `Quitting` first, so an open UI exits too. |
+| `Quit` | → | Closes the wallpapers (the layout is kept) and exits the daemon. It sends `Quitting` first, so an open UI exits too. The UI sends it with the `NO_AUTO_START` flag, so the bus never starts a daemon only for it to quit; with no owner the call fails with `org.freedesktop.DBus.Error.NameHasNoOwner`. |
+| `GetStopping` | → `b` | `true` from the start of the daemon's orderly stop, just before `Quitting`, until its bus name goes; `false` before. The daemon keeps its name while it closes its players, so a UI that starts in that time waits for the name to go before it starts a new daemon ([Start-up](#start-up)). A daemon from before Phase 6.5 has no such method (`UnknownMethod`); the UI takes it as not stopping. |
 | signal `WallpaperChanged` | `ss` (display, folder) | A wallpaper started, or closed when `folder` is `""`; `display` is `span` for a span wallpaper. Sent for every change, also for those made by other clients, restores and crashed players. |
 | signal `DisplaysChanged` | | The display list changed; call `GetDisplays`. |
 | signal `Error` | `ss` (display, message) | A player failed to load or exited unexpectedly (`span` for a span wallpaper). |
@@ -92,7 +93,7 @@ handlers in `lively.Core` and `lively`). The constants live in `lively.Common/Co
 | signal `WallpaperDeleted` | `s` (folder) | `DeleteWallpaper` deleted the wallpaper folder (absolute, no trailing `/`); remove its tile. Sent after the `WallpaperChanged(display, "")` signals of the displays it ran on. |
 | signal `WallpaperPropertiesChanged` | `s` (display) | A property of the wallpaper on `display` was set, a button pressed, or the properties were reset (by any client); call `GetWallpaperProperties`. |
 | signal `SettingsChanged` | `s` (settings) | `SetSettings` (by any client) replaced the settings; `settings` is the new JSON, the same text `GetSettings` returns ([Settings JSON](#settings-json)). Sent after every successful `SetSettings`, also when nothing changed, before its reply, and in the order of the calls; not sent for a `SetSettings` that failed. |
-| signal `Quitting` | | The daemon is stopping in order: `Quit`, the tray's Quit, or SIGTERM (`systemctl --user stop`, a logout). Sent first, before the tray icon and the wallpapers close; the daemon's bus name goes last, so clients see `Quitting` before the name loses its owner. The UI exits when it gets it ([Single instance](#single-instance)). Not sent when the daemon crashes or is killed (SIGKILL). |
+| signal `Quitting` | | The daemon is stopping in order: `Quit`, the tray's Quit, or SIGTERM (`systemctl --user stop`, a logout). Sent first, before the tray icon and the wallpapers close, and after `GetStopping` turned `true`; the daemon's bus name goes last, so clients see `Quitting` before the name loses its owner. The UI exits when it gets it ([Single instance](#single-instance)). Not sent when the daemon crashes or is killed (SIGKILL). |
 
 Rules:
 
@@ -301,8 +302,16 @@ absolute-path wallpaper; `xdg-open` on the folder when no file manager answers),
   `Quit` as it exits (waiting at most 2 s for the reply), so the wallpapers and the tray icon go
   too; the layout is kept, and the wallpapers come back on the next start. Only the user's close
   counts: the title bar, Alt+F4 or the task bar (Avalonia's `WindowCloseReason.WindowClosing`).
-  A logout, a crash of the UI, the UI's own exit on `Quitting`, and a close while the daemon is not
-  reachable or its settings were never read leave the daemon running.
+  A crash of the UI, the UI's own exit on `Quitting`, and a close while the daemon is not
+  reachable or its settings were never read leave the daemon running. The switch counts as the
+  user last set it, also while its write is still on its way; the exit first waits at most 1 s
+  for settings writes that are still pending. A write that failed does not count: the value
+  before it does. `Quit` never starts a daemon that is gone (see `Quit` above).
+- **Logout:** a logout through X11 session management closes the window as
+  `WindowCloseReason.OSShutdown` and leaves the daemon running, until the session's end stops it.
+  Where the session ends by asking each window to close, Avalonia reports `WindowClosing`, so with
+  **Close to system tray** off the logout counts as the user's close and the UI calls `Quit`. That
+  is harmless: the session ends anyway, and the layout is kept for the next login.
 - **Quitting the daemon:** on `Quitting` (`Quit` from any client, the tray's Quit, SIGTERM) an open
   UI exits too, whatever **Close to system tray** says; it never calls `Quit` back. A daemon that
   crashes sends nothing, nor does one from before Phase 6.5: the UI stays open with its pages
@@ -328,7 +337,12 @@ after building into another folder (Debug/Release, another checkout). A running 
 running the old build until it exits (`Quit`).
 
 - **UI start:** when the daemon name has no owner, the UI calls `StartServiceByName` and waits up
-  to 10 s for the name.
+  to 10 s for the name. When it has one, the UI asks it `GetStopping` at its unique name (which the
+  bus never activates). A daemon that is stopping, for example right after the window was closed
+  with **Close to system tray** off, still owns the name while it closes its players; the UI waits
+  up to 15 s for the name to go, then starts a daemon as above (when it does not go, its pages say
+  that `lively-daemon` could not be started). Only one daemon owns the name at a time, so two never
+  share the displays or the web players' profiles.
 - **Activated daemon:** with dbus-broker (Fedora) it runs as a transient systemd user unit named
   like `dbus-:1.2-io.github.lively_linux.Daemon@0.service`. It is not a child of the UI: closing the
   UI's terminal does not stop it, and closing the UI stops it only with **Close to system tray** off
@@ -531,6 +545,7 @@ busctl --user --timeout=300 call $D ImportPackage s ~/Downloads/fluid.zip
 busctl --user --timeout=300 call $D ExportWallpaper ss ~/.local/share/lively-wallpaper/library/wallpapers/rain ~/rain.zip
 busctl --user call $D DeleteWallpaper s ~/.local/share/lively-wallpaper/library/wallpapers/rain
 busctl --user call $D Quit                                   # sends Quitting; an open UI exits too
+busctl --user call $D GetStopping                            # b true while the daemon stops
 busctl --user monitor io.github.lively_linux.Daemon          # watch calls and signals
 busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
     StartServiceByName su io.github.lively_linux.Daemon 0      # u 1 = started, u 2 = already running
