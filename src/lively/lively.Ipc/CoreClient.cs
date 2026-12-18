@@ -228,7 +228,24 @@ namespace lively.Ipc
             return proxy.ResetWallpaperPropertiesAsync(displayId);
         }
 
-        public Task QuitAsync() => proxy.QuitAsync();
+        public Task QuitAsync()
+        {
+            // Built here: the generated proxy cannot set flags. NO_AUTO_START: with no owner the bus fails the call
+            // instead of starting a daemon only for it to quit.
+            return connection.CallMethodAsync(CreateMessage());
+
+            MessageBuffer CreateMessage()
+            {
+                var writer = connection.GetMessageWriter();
+                writer.WriteMethodCallHeader(
+                    destination: busName,
+                    path: Constants.DBus.CoreObjectPath,
+                    @interface: Constants.DBus.CoreInterface,
+                    member: "Quit",
+                    flags: MessageFlags.NoAutoStart);
+                return writer.CreateMessage();
+            }
+        }
 
         public async ValueTask DisposeAsync()
         {

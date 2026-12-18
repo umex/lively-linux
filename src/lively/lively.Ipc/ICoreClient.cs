@@ -98,7 +98,10 @@ namespace lively.Ipc
         /// <param name="displayId">Display id, or "" for the primary display.</param>
         Task ResetWallpaperPropertiesAsync(string displayId);
 
-        /// <summary>Asks the daemon to close its wallpapers and exit; it raises <see cref="Quitting"/> first.</summary>
+        /// <summary>
+        /// Asks the daemon to close its wallpapers and exit; it raises <see cref="Quitting"/> first. Never starts a
+        /// daemon: when the name has no owner the call fails with org.freedesktop.DBus.Error.NameHasNoOwner.
+        /// </summary>
         Task QuitAsync();
 
         event EventHandler<CoreWallpaperChangedEventArgs>? WallpaperChanged;
