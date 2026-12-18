@@ -8,7 +8,7 @@ namespace lively.Core.Tray
 {
     /// <summary>
     /// lively-daemon's tray icon: a StatusNotifierItem at <see cref="ItemPath"/> with its com.canonical.dbusmenu menu at
-    /// <see cref="MenuPath"/>, on the daemon's connection, shown while <see cref="SettingsModel.ShowTrayIcon"/> is true.
+    /// <see cref="MenuPath"/>, on the daemon's connection, shown from <see cref="StartAsync"/> until dispose.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -21,6 +21,10 @@ namespace lively.Core.Tray
     /// <para>
     /// The watcher's name is followed: whenever it gets a new owner (in Plasma 6, kded6 restarted) the item registers
     /// again. Without a watcher the icon waits for one, and the daemon runs as usual.
+    /// </para>
+    /// <para>
+    /// Phase 6.5: <see cref="SettingsModel.ShowTrayIcon"/> is not used for now, so the icon is always shown. The code
+    /// that follows the setting is commented out and can come back with it; see REVIVAL_PLAN.md.
     /// </para>
     /// <para>
     /// Showing, hiding and registering run one at a time. Pause, automatic pause and wallpaper changes (raised with the
@@ -98,9 +102,9 @@ namespace lively.Core.Tray
         internal Task InitialUpdate { get; private set; } = Task.CompletedTask;
 
         /// <summary>
-        /// Follows the setting and the watcher on <paramref name="connection"/>, which stays owned by the caller, and
-        /// shows the icon in the background when the setting says so (<see cref="InitialUpdate"/>). Returns once the
-        /// watcher's name is followed; only a broken connection makes it throw.
+        /// Follows the watcher on <paramref name="connection"/>, which stays owned by the caller, and shows the icon in
+        /// the background (<see cref="InitialUpdate"/>). Returns once the watcher's name is followed; only a broken
+        /// connection makes it throw.
         /// </summary>
         /// <exception cref="InvalidOperationException">Already started.</exception>
         public async Task StartAsync(DBusConnection connection)
@@ -120,16 +124,18 @@ namespace lively.Core.Tray
                 Logger.Info($"No {watcherName} on the bus: the tray icon registers once a system tray starts.");
             }
 
-            // Subscribed first: a change made meanwhile is then either read here or queued by the handler.
-            settings.SettingsChanged += OnSettingsChanged;
-            wanted = settings.Settings.ShowTrayIcon;
+            // Phase 6.5: ShowTrayIcon is not used for now; see REVIVAL_PLAN.md.
+            // // Subscribed first: a change made meanwhile is then either read here or queued by the handler.
+            // settings.SettingsChanged += OnSettingsChanged;
+            // wanted = settings.Settings.ShowTrayIcon;
+            wanted = true;
             wallpapers.PausedChanged += OnPausedChanged;
             wallpapers.AutoPauseChanged += OnAutoPauseChanged;
             wallpapers.WallpaperChanged += OnWallpaperChanged;
-            if (!wanted)
-            {
-                Logger.Info("Tray icon off (ShowTrayIcon is false).");
-            }
+            // if (!wanted)
+            // {
+            //     Logger.Info("Tray icon off (ShowTrayIcon is false).");
+            // }
             // Not awaited: registering may wait for the watcher, which must not hold up the daemon's start.
             InitialUpdate = Task.Run(ReconcileAsync);
             watchLoop = Task.Run(() => WatchAsync(watcher, owner));
@@ -141,6 +147,7 @@ namespace lively.Core.Tray
             {
                 return;
             }
+            // Not subscribed since Phase 6.5; removing it does nothing.
             settings.SettingsChanged -= OnSettingsChanged;
             wallpapers.PausedChanged -= OnPausedChanged;
             wallpapers.AutoPauseChanged -= OnAutoPauseChanged;
@@ -193,10 +200,11 @@ namespace lively.Core.Tray
 
         #endregion
 
-        /// <summary>Raised with the settings service's replace lock held: only queues.</summary>
+        /// <summary>Raised with the settings service's replace lock held: only queues. Not subscribed since Phase 6.5.</summary>
         private void OnSettingsChanged(object? sender, SettingsModel s)
         {
-            wanted = s.ShowTrayIcon;
+            // Phase 6.5: ShowTrayIcon is not used for now; see REVIVAL_PLAN.md.
+            // wanted = s.ShowTrayIcon;
             _ = Task.Run(ReconcileAsync);
         }
 
@@ -209,7 +217,7 @@ namespace lively.Core.Tray
         /// <summary>Raised with the wallpaper service's lock held: only queues.</summary>
         private void OnWallpaperChanged(object? sender, WallpaperChangedEventArgs e) => ThreadPool.QueueUserWorkItem(_ => Refresh());
 
-        /// <summary>Shows or hides the icon to match the latest setting.</summary>
+        /// <summary>Shows or hides the icon to match <see cref="wanted"/>.</summary>
         private async Task ReconcileAsync()
         {
             var c = connection;
