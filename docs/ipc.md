@@ -83,7 +83,7 @@ handlers in `lively.Core` and `lively`). The constants live in `lively.Common/Co
 | `SetWallpaperProperty` | `sss` (display, name, value) → | Sets property `name` from `value`, a JSON literal ([value types](#value-types); `null` presses a button), saves it in the display's copy (not for buttons) and sends the `lp_*` message to that display's player only. |
 | `ResetWallpaperProperties` | `s` (display) → | Replaces the display's copy with the wallpaper's own file and sends the player `lp_button` `lively_default_settings_reload` with `IsDefault:true`, so the page gets every default again. |
 | `Quit` | → | Closes the wallpapers (the layout is kept) and exits the daemon. It sends `Quitting` first, so an open UI exits too. The UI sends it with the `NO_AUTO_START` flag, so the bus never starts a daemon only for it to quit; with no owner the call fails with `org.freedesktop.DBus.Error.NameHasNoOwner`. |
-| `GetStopping` | → `b` | `true` from the start of the daemon's orderly stop, just before `Quitting`, until its bus name goes; `false` before. The daemon keeps its name while it closes its players, so a UI that starts in that time waits for the name to go before it starts a new daemon ([Start-up](#start-up)). A daemon from before Phase 6.5 has no such method (`UnknownMethod`); the UI takes it as not stopping. |
+| `GetStopping` | → `b` | `true` from the start of the daemon's orderly stop, just before `Quitting`, until its bus name goes; `false` before. The daemon keeps its name while it closes its players, so a UI that starts in that time waits for the name to go before it starts a new daemon ([Start-up](#start-up)). A daemon from before Phase 6.5 has no such method (`UnknownMethod`); the UI takes it as not stopping while it still owns the name. |
 | signal `WallpaperChanged` | `ss` (display, folder) | A wallpaper started, or closed when `folder` is `""`; `display` is `span` for a span wallpaper. Sent for every change, also for those made by other clients, restores and crashed players. |
 | signal `DisplaysChanged` | | The display list changed; call `GetDisplays`. |
 | signal `Error` | `ss` (display, message) | A player failed to load or exited unexpectedly (`span` for a span wallpaper). |
@@ -341,8 +341,12 @@ running the old build until it exits (`Quit`).
   bus never activates). A daemon that is stopping, for example right after the window was closed
   with **Close to system tray** off, still owns the name while it closes its players; the UI waits
   up to 15 s for the name to go, then starts a daemon as above (when it does not go, its pages say
-  that `lively-daemon` could not be started). Only one daemon owns the name at a time, so two never
-  share the displays or the web players' profiles.
+  that `lively-daemon` could not be started). A daemon whose stop ends while it is asked answers
+  with an error instead: `UnknownMethod` once its Core1 object is gone, or `NoReply` from the bus
+  when its connection closes first. After an error the UI checks the name: when the daemon no
+  longer owns it, the UI starts one as above; when it still does, it counts as running (a daemon
+  from before Phase 6.5). Only one daemon owns the name at a time, so two never share the displays
+  or the web players' profiles.
 - **Activated daemon:** with dbus-broker (Fedora) it runs as a transient systemd user unit named
   like `dbus-:1.2-io.github.lively_linux.Daemon@0.service`. It is not a child of the UI: closing the
   UI's terminal does not stop it, and closing the UI stops it only with **Close to system tray** off

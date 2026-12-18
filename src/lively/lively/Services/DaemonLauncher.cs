@@ -50,7 +50,7 @@ namespace lively.Services
             using var watcher = await connection.WatchNameOwnerAsync(busName).ConfigureAwait(false);
             if (watcher.GetCurrentOwner() is { } owner)
             {
-                if (!await IsStoppingAsync(connection, owner).ConfigureAwait(false))
+                if (!await IsStoppingAsync(connection, watcher, busName, owner).ConfigureAwait(false))
                 {
                     Logger.Info("lively-daemon is running.");
                     return true;
@@ -107,8 +107,14 @@ namespace lively.Services
         /// Asks the daemon whether it is stopping, at its unique name, which the bus never activates. A daemon from
         /// before GetStopping is not stopping; one whose unique name is gone is.
         /// </summary>
+        /// <remarks>
+        /// A daemon that finishes its stop while it is asked answers with an error: UnknownMethod once its Core1 object
+        /// is removed (after the name), NoReply when its connection closes first. Neither means it is running, so after
+        /// an error it counts as stopping when it no longer owns the name.
+        /// </remarks>
         /// <param name="owner">The owner, as <see cref="NameOwnerWatcher.GetCurrentOwner"/> gives it.</param>
-        private static async Task<bool> IsStoppingAsync(DBusConnection connection, string owner)
+        private static async Task<bool> IsStoppingAsync(DBusConnection connection, NameOwnerWatcher watcher, string busName,
+            string owner)
         {
             var uniqueName = NameOwnerWatcher.GetOwnerBusName(owner);
             try
@@ -116,19 +122,43 @@ namespace lively.Services
                 return await new Core1(connection, uniqueName, Constants.DBus.CoreObjectPath).GetStoppingAsync()
                     .ConfigureAwait(false);
             }
-            catch (DBusErrorReplyException e) when (e.ErrorName == UnknownMethod)
-            {
-                return false; // a daemon from before GetStopping
-            }
             catch (DBusErrorReplyException e) when (e.ErrorName is DBusActivation.NameHasNoOwner or DBusActivation.ServiceUnknown)
             {
                 return true; // exited since
             }
+            catch (DBusErrorReplyException e) when (e.ErrorName == UnknownMethod)
+            {
+                if (await IsOwnerGoneAsync(connection, watcher, busName, owner).ConfigureAwait(false))
+                {
+                    return true; // removed its Core1 object after it released the name
+                }
+                return false; // a daemon from before GetStopping
+            }
             catch (DBusErrorReplyException e)
             {
+                if (await IsOwnerGoneAsync(connection, watcher, busName, owner).ConfigureAwait(false))
+                {
+                    return true; // exited before it answered (NoReply)
+                }
                 Logger.Warn("Asking lively-daemon whether it is stopping failed: " + e.Message);
                 return false;
             }
+        }
+
+        /// <summary>
+        /// True when <paramref name="owner"/> no longer owns <paramref name="busName"/>. The watcher has the change when
+        /// the bus sent NameOwnerChanged before the error reply (Tmds handles messages in order, and the signal before
+        /// the reply's continuation). The bus is asked too, in case it sent them the other way round.
+        /// </summary>
+        private static async Task<bool> IsOwnerGoneAsync(DBusConnection connection, NameOwnerWatcher watcher, string busName,
+            string owner)
+        {
+            if (watcher.GetCurrentOwner() != owner)
+            {
+                return true;
+            }
+            return await DBusActivation.GetNameOwnerAsync(connection, busName).ConfigureAwait(false)
+                != NameOwnerWatcher.GetOwnerBusName(owner);
         }
 
         /// <returns>False when <paramref name="owner"/> still owns the name after <paramref name="timeout"/>.</returns>
