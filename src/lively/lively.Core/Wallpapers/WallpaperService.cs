@@ -503,6 +503,14 @@ namespace lively.Core.Wallpapers
         /// <remarks>
         /// The wallpapers are also restored when the display manager notices that the compositor is back (DisplaysChanged),
         /// but that can come before this player's exit is handled, while it is still listed: hence the check here.
+        /// <para>
+        /// A player that outlives a new generation keeps the one it started under: one that reconnected to the new
+        /// compositor, or one that connected to it before the display manager noticed the restart. Should it later crash
+        /// on its own, it is started again once (with a second WallpaperError); its replacement has the current generation,
+        /// so that is bounded to one restart. Moving survivors to the new generation would need to know they survived:
+        /// when DisplaysChanged is handled, a player that died with the compositor can still be listed and running, and
+        /// any wait for it to exit is a guess, so a miss would leave a wallpaper stopped, which is worse.
+        /// </para>
         /// </remarks>
         private async Task HandlePlayerExitAsync(IWallpaperPlayer player)
         {

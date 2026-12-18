@@ -410,7 +410,12 @@ running daemon.
   event can come before the dying players' exits are handled, while they are still listed, so an
   unexpected exit also refreshes the displays at once and restores the wallpapers when the
   compositor changed since that player started. A player that crashes while its compositor is
-  fine stays stopped, as before: no restart loop. A compositor that never comes back (a logout
+  fine stays stopped, as before: no restart loop. The one exception is bounded: a player that
+  survived a compositor restart (it reconnected, or it connected to the new compositor before the
+  poll noticed the restart) still counts as started under the old compositor, so its first own
+  crash after that is restarted once, with a second error; its replacement then counts as started
+  under the new one. Telling survivors from players that are still dying when the displays-changed
+  event is handled would only be a guess. A compositor that never comes back (a logout
   without `graphical-session.target`) is polled on quietly, logged as an error once.
 
 ## Tray icon
