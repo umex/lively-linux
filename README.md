@@ -93,6 +93,7 @@ Interfaces, error names, `busctl` examples, start-up and the player protocol are
 | Logs (`ui.log`, `daemon.log`, `player-mpv-<display>.log`, `player-web-<display>.log`, `player-dummy-<display>.log`) | `~/.local/state/lively-wallpaper/logs` |
 | Browser profiles of web wallpapers (cache, cookies, local storage), one per display | `~/.cache/lively-wallpaper/WebEngine/<display>` |
 | D-Bus activation file (`--install-user`) | `~/.local/share/dbus-1/services/io.github.lively_linux.Daemon.service` |
+| systemd user unit of the activated daemon, stopped at logout (`--install-user`) | `~/.local/share/systemd/user/io.github.lively_linux.Daemon.service` |
 | Application launcher (`--install-user`) | `~/.local/share/applications/io.github.lively_linux.Lively.desktop` |
 | Login autostart (`Startup` setting) | `~/.config/autostart/io.github.lively_linux.Daemon.desktop` |
 
@@ -145,12 +146,14 @@ Interfaces, error names, `busctl` examples, start-up and the player protocol are
     ./lively/bin/Debug/net10.0/lively-daemon --install-user
     ```
 
-    This writes the D-Bus activation file and the application launcher, <br>
-    both pointing at this build folder. Run it again after building into <br>
-    another folder, and `Quit` a running daemon to pick up a rebuild. <br>
+    This writes the D-Bus activation file, a systemd user unit that stops <br>
+    the daemon at logout, and the application launcher, all pointing at <br>
+    this build folder. Run it again after building into another folder, <br>
+    and `Quit` a running daemon to pick up a rebuild. An install from before <br>
+    the unit existed needs this step again too. <br>
     `--uninstall-user` removes the files and the autostart entry again. <br>
     The activated daemon logs to `daemon.log` and to the journal: <br>
-    `journalctl --user -u 'dbus-:*lively*'`.
+    `journalctl --user -u io.github.lively_linux.Daemon`.
 
     Without this step the UI starts `lively-daemon` from its own folder.
 

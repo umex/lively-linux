@@ -815,6 +815,40 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#single-instance)):
       disabled) is logged and ends the wait. Not tested automatically (Avalonia's dispatcher).
 - Not tested automatically: the UI's own exit on `Quitting`, its wait for pending writes and its
   `Quit` on close (Avalonia's lifetime in `App`); that is the manual test.
+- Manual test fixes:
+  - Open Lively did nothing once the window was closed to the tray, when the running daemon was
+    the one in `lively.Daemon/bin/…` (named by the activation file or the autostart entry): the UI
+    was looked for only next to the daemon. `UiExecutableResolver` now falls back to the program of
+    the installed launcher (`$XDG_DATA_HOME/applications`, then each `$XDG_DATA_DIRS/applications`;
+    `ExecLine.ParseDesktopEntry` reads `Exec=` per the Desktop Entry spec, the inverse of the
+    installer's quoting), then to `lively` on PATH. Tests: the parser (quoting, escapes, field codes,
+    invalid lines, the round trip with the quoting) and the resolve order.
+  - When no UI is found or it cannot be started, the daemon shows a desktop notification
+    (`DesktopNotifier`, a proxy of `org.freedesktop.Notifications` from `dbus-xml`) saying to run
+    `lively-daemon --install-user` from the UI's build folder; without a notification server that
+    is only logged. `UiProcessStarter.StartAsync` now says whether the UI started. Tests: the
+    notification for a missing and for an unstartable UI, over the bus to a fake server, and
+    without a server.
+  - After a logout and a new login the wallpapers did not come back: the activated daemon ran as a
+    transient unit of the systemd user manager, which outlives the logout, so it kept the bus name
+    without a compositor. `--install-user` now also writes the user unit
+    `io.github.lively_linux.Daemon.service` (`PartOf=` and `After=graphical-session.target`,
+    `Type=dbus`, `KillMode=mixed`; template in `data/systemd/`), the activation file names it with
+    `SystemdService=` and keeps `Exec=`, and install and uninstall run `systemctl --user
+    daemon-reload` when the manager reads the unit's folder. The quoting moved to `ExecLine`, with
+    systemd's rules as a third syntax. An existing install must run `--install-user` again. Tests:
+    the unit and activation file written and removed, the systemd quoting, the reload decision, and
+    a real daemon that keeps its layout on SIGTERM and whose successor restores it.
+  - Wallpapers whose players died with the compositor were never started again: the display list
+    was the same once a compositor was back. The Wayland display manager keeps a connection of its
+    own open (`WaylandCompositorWatch`) to notice a compositor that exited even when KWin's wrapper
+    restarts it within a poll, and after that or a failed enumeration the next good enumeration
+    raises `DisplaysChanged` with a new `CompositorGeneration`, which restores. An unexpected exit
+    also refreshes at once and restores when the generation is no longer the one the player
+    started under, as that event can come while the dying player is still listed. A crash under the
+    same compositor stays stopped. Tests: the forced event after a failure or a new watch
+    connection, the watch against a socket that closes and comes back, and the service's restore
+    in each order, paused while auto-paused, not after a plain crash, not during shutdown.
 
 ### Phase 7 — More desktops
 
