@@ -18,7 +18,8 @@ namespace lively.Core.Desktop
 
         /// <summary>
         /// <c>ExecStart=</c> of a systemd unit (systemd.service(5), "Command lines"): C-style escapes in double quotes,
-        /// <c>%%</c> for <c>%</c> (specifiers) and <c>$$</c> for <c>$</c> (environment variables).
+        /// <c>%%</c> for <c>%</c> (specifiers) and, in the arguments only, <c>$$</c> for <c>$</c> (environment
+        /// variables are not substituted in the program, where <c>$$</c> would stay as it is).
         /// </summary>
         SystemdUnit,
     }
@@ -42,7 +43,9 @@ namespace lively.Core.Desktop
             var words = new[] { launch.FileName }.Concat(launch.Arguments);
             if (syntax == ExecSyntax.SystemdUnit)
             {
-                return string.Join(' ', words.Select(QuoteSystemdArgument)).Replace("%", "%%").Replace("$", "$$");
+                // Specifiers are resolved in every word, variables only in the arguments.
+                return string.Join(' ', new[] { QuoteSystemdArgument(launch.FileName).Replace("%", "%%") }
+                    .Concat(launch.Arguments.Select(a => QuoteSystemdArgument(a).Replace("%", "%%").Replace("$", "$$"))));
             }
             var line = string.Join(' ', words.Select(QuoteDesktopArgument));
             // A .desktop file's string escape is applied before its quoting rule, so backslashes are doubled again.
@@ -250,7 +253,7 @@ namespace lively.Core.Desktop
 
         /// <summary>
         /// One word of a systemd command line: as it is when nothing in it is special to systemd's parser, else in
-        /// double quotes with C-style escapes. <c>%</c> and <c>$</c> are doubled afterwards, for the whole line.
+        /// double quotes with C-style escapes. <c>%</c> (every word) and <c>$</c> (arguments) are doubled afterwards.
         /// </summary>
         private static string QuoteSystemdArgument(string arg)
         {

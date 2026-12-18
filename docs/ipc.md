@@ -335,7 +335,7 @@ absolute-path wallpaper; `xdg-open` on the folder when no file manager answers),
 | File | Purpose |
 | --- | --- |
 | `~/.local/share/dbus-1/services/io.github.lively_linux.Daemon.service` | D-Bus activation file: the session bus starts `lively-daemon` on demand. `SystemdService=` names the unit below; `Exec=` is for a bus that starts services itself (`dbus-run-session`). |
-| `~/.local/share/systemd/user/io.github.lively_linux.Daemon.service` | systemd user unit for the activated daemon: `PartOf=` and `After=graphical-session.target`, `Type=dbus` with `BusName=io.github.lively_linux.Daemon`, `KillMode=mixed` (SIGTERM to the daemon only; it closes its players itself), `ExecStart=` in systemd's quoting (`%%`, `$$`). It has no `[Install]` section: only activation starts it. |
+| `~/.local/share/systemd/user/io.github.lively_linux.Daemon.service` | systemd user unit for the activated daemon: `PartOf=` and `After=graphical-session.target`, `Type=dbus` with `BusName=io.github.lively_linux.Daemon`, `KillMode=mixed` (SIGTERM to the daemon only; it closes its players itself), `ExecStart=` in systemd's quoting (`%%`, and `$$` in the arguments: systemd substitutes no variables in the program's path). It has no `[Install]` section: only activation starts it. |
 | `~/.local/share/icons/hicolor/256x256/apps/io.github.lively_linux.Lively.png` | The icon in the user's icon theme, which the tray icon names. |
 | `~/.local/share/applications/io.github.lively_linux.Lively.desktop` | Application launcher for the UI (`Exec=… %U`, video MIME types, icon from the build's `data/` folder). Only written when `lively` is in the same folder as the daemon. |
 

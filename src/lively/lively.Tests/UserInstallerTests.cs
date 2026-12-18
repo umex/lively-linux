@@ -78,7 +78,7 @@ public sealed class UserInstallerTests : IDisposable
     [Fact]
     public void Install_WritesTheSystemdUnit_PartOfTheGraphicalSession()
     {
-        var installer = Create(daemon: new PlayerLaunchInfo("/opt/my apps/lively-daemon", ["--log=100%", "$HOME"]));
+        var installer = Create(daemon: new PlayerLaunchInfo("/opt/my $apps/lively-daemon", ["--log=100%", "$HOME"]));
 
         installer.Install();
 
@@ -89,12 +89,12 @@ public sealed class UserInstallerTests : IDisposable
         Assert.Equal("dbus", ValueOf(installer.UnitPath, "Type"));
         Assert.Equal("io.github.lively_linux.Daemon", ValueOf(installer.UnitPath, "BusName"));
         Assert.Equal("mixed", ValueOf(installer.UnitPath, "KillMode"));
-        // systemd's own quoting: % and $ doubled.
-        Assert.Equal("\"/opt/my apps/lively-daemon\" --log=100%% $$HOME", ValueOf(installer.UnitPath, "ExecStart"));
+        // systemd's own quoting: % doubled, and $ in the arguments (in the program it stays as it is).
+        Assert.Equal("\"/opt/my $apps/lively-daemon\" --log=100%% $$HOME", ValueOf(installer.UnitPath, "ExecStart"));
         Assert.DoesNotContain("Requires=", File.ReadAllText(installer.UnitPath));
         Assert.DoesNotContain("[Install]", File.ReadAllText(installer.UnitPath));
         // The D-Bus activation file keeps Exec= for a bus that starts services itself.
-        Assert.Equal("\"/opt/my apps/lively-daemon\" --log=100% \"\\$HOME\"", ValueOf(installer.ServicePath, "Exec"));
+        Assert.Equal("\"/opt/my \\$apps/lively-daemon\" --log=100% \"\\$HOME\"", ValueOf(installer.ServicePath, "Exec"));
     }
 
     [Fact]

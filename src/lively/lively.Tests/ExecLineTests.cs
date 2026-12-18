@@ -40,8 +40,17 @@ public sealed class ExecLineTests : IDisposable
         Assert.Equal("\"/opt/a\\\"b\\$c\\`d\\\\e\" 100% \"\"", ExecLine.Quote(launch, ExecSyntax.DBusService));
         // Desktop entries: then backslashes doubled (string escape) and % doubled.
         Assert.Equal("\"/opt/a\\\\\"b\\\\$c\\\\`d\\\\\\\\e\" 100%% \"\"", ExecLine.Quote(launch, ExecSyntax.DesktopEntry));
-        // systemd: C escapes in quotes (` is not special there), then % and $ doubled.
-        Assert.Equal("\"/opt/a\\\"b$$c`d\\\\e\" 100%% \"\"", ExecLine.Quote(launch, ExecSyntax.SystemdUnit));
+        // systemd: C escapes in quotes (` is not special there), then % doubled; $ is literal in the program.
+        Assert.Equal("\"/opt/a\\\"b$c`d\\\\e\" 100%% \"\"", ExecLine.Quote(launch, ExecSyntax.SystemdUnit));
+    }
+
+    [Fact]
+    public void Quote_Systemd_DoublesDollarsInTheArgumentsOnly()
+    {
+        var launch = new PlayerLaunchInfo("/opt/a$b 100%/lively-daemon", ["$HOME", "x $y", "50%"]);
+
+        // systemd substitutes variables in the arguments, not in the program; specifiers in both.
+        Assert.Equal("\"/opt/a$b 100%%/lively-daemon\" $$HOME \"x $$y\" 50%%", ExecLine.Quote(launch, ExecSyntax.SystemdUnit));
     }
 
     [Fact]
