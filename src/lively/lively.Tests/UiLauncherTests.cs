@@ -7,7 +7,10 @@ using Tmds.DBus.Protocol;
 
 namespace lively.Tests;
 
-/// <summary>Open Lively from the tray: activating a running UI (a fake under a private name) or starting it.</summary>
+/// <summary>
+/// Open Lively from the tray: activating a running UI (a fake under a private name) or starting it, and the notification
+/// when it cannot.
+/// </summary>
 public sealed class UiLauncherTests : IAsyncLifetime
 {
     private static readonly PlayerLaunchInfo Ui = new("/opt/lively/lively", []);
@@ -15,6 +18,7 @@ public sealed class UiLauncherTests : IAsyncLifetime
     private readonly string uiName = "io.github.lively_linux.Test.U" + Guid.NewGuid().ToString("N");
     private readonly List<DBusConnection> connections = [];
     private readonly ConcurrentQueue<(PlayerLaunchInfo Launch, string? Token)> started = new();
+    private readonly ConcurrentQueue<(string Summary, string Body)> notified = new();
     private DBusConnection daemon = null!;
 
     public async Task InitializeAsync() => daemon = await ConnectAsync();
@@ -36,8 +40,18 @@ public sealed class UiLauncherTests : IAsyncLifetime
         return connection;
     }
 
-    private UiLauncher Create(Func<PlayerLaunchInfo>? resolve = null) =>
-        new(uiName, Constants.DBus.UiObjectPath, resolve ?? (() => Ui), (launch, token) => started.Enqueue((launch, token)));
+    /// <param name="starts">What the start returns: false for a UI that could not be started.</param>
+    /// <param name="notify">The notification; null to record it.</param>
+    private UiLauncher Create(Func<PlayerLaunchInfo>? resolve = null, bool starts = true, Func<DBusConnection, string, string, Task>? notify = null) =>
+        new(uiName, Constants.DBus.UiObjectPath, resolve ?? (() => Ui), (launch, token) =>
+        {
+            started.Enqueue((launch, token));
+            return Task.FromResult(starts);
+        }, notify ?? ((_, summary, body) =>
+        {
+            notified.Enqueue((summary, body));
+            return Task.CompletedTask;
+        }));
 
     [DBusFact]
     public async Task Running_IsActivatedWithTheToken_AndNotStarted()
@@ -70,6 +84,7 @@ public sealed class UiLauncherTests : IAsyncLifetime
         await Create().OpenAsync(daemon, "");
 
         Assert.Equal([(Ui, "token-2"), (Ui, (string?)null)], started);
+        Assert.Empty(notified);
     }
 
     [DBusFact]
@@ -78,6 +93,51 @@ public sealed class UiLauncherTests : IAsyncLifetime
         var launcher = Create(() => throw new FileNotFoundException("Executable \"lively\" was not found in /opt/lively."));
 
         await launcher.OpenAsync(daemon, null);
+
+        Assert.Empty(started);
+        var (summary, body) = Assert.Single(notified);
+        Assert.Equal("Cannot open Lively", summary);
+        Assert.Contains("lively-daemon --install-user", body);
+        Assert.Contains("build folder", body);
+    }
+
+    [DBusFact]
+    public async Task NotRunning_StartFails_Notifies()
+    {
+        await Create(starts: false).OpenAsync(daemon, "token-3");
+
+        Assert.Equal([(Ui, "token-3")], started);
+        var (summary, body) = Assert.Single(notified);
+        Assert.Equal("Cannot open Lively", summary);
+        Assert.Contains("/opt/lively/lively could not be started", body);
+        Assert.Contains("lively-daemon --install-user", body);
+    }
+
+    [DBusFact]
+    public async Task NotRunning_WithoutTheExecutable_SendsTheNotificationOverTheBus()
+    {
+        var server = new FakeNotifications(await ConnectAsync(), "io.github.lively_linux.Test.N" + Guid.NewGuid().ToString("N"));
+        await server.StartAsync();
+        var launcher = Create(() => throw new FileNotFoundException("not found"), notify: new DesktopNotifier(server.BusName).NotifyAsync);
+
+        await launcher.OpenAsync(daemon, null);
+
+        var notification = Assert.Single(server.Notified);
+        Assert.Equal("Lively Wallpaper", notification.AppName);
+        Assert.Equal("io.github.lively_linux.Lively", notification.AppIcon);
+        Assert.Equal("Cannot open Lively", notification.Summary);
+        Assert.Contains("lively-daemon --install-user", notification.Body);
+        Assert.Equal("io.github.lively_linux.Lively", notification.Hints["desktop-entry"].GetString());
+    }
+
+    [DBusFact]
+    public async Task Notification_WithoutAServer_IsOnlyLogged()
+    {
+        var notifier = new DesktopNotifier("io.github.lively_linux.Test.None" + Guid.NewGuid().ToString("N"));
+
+        // Returns (ServiceUnknown is caught), and the launcher goes on.
+        await notifier.NotifyAsync(daemon, "Summary", "Body");
+        await Create(() => throw new FileNotFoundException("not found"), notify: notifier.NotifyAsync).OpenAsync(daemon, null);
 
         Assert.Empty(started);
     }

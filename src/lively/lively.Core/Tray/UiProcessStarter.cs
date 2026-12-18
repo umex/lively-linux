@@ -54,7 +54,8 @@ namespace lively.Core.Tray
         /// Starts the UI. The returned task ends once it is known whether systemd-run worked (at most
         /// <see cref="FailureWindow"/>) and never fails; a failure is logged.
         /// </summary>
-        public async Task StartAsync(PlayerLaunchInfo launch, string? activationToken)
+        /// <returns>False when the UI could not be started at all (systemd-run failed and so did the direct start).</returns>
+        public async Task<bool> StartAsync(PlayerLaunchInfo launch, string? activationToken)
         {
             try
             {
@@ -65,14 +66,16 @@ namespace lively.Core.Tray
                 }
                 else if (underSystemdUnit && await TryScopeAsync(launch, activationToken).ConfigureAwait(false))
                 {
-                    return;
+                    return true;
                 }
                 Logger.Info("Starting the UI: " + launch);
                 using var process = startProcess(CreateStartInfo(launch, activationToken, null));
+                return true;
             }
             catch (Exception e)
             {
                 Logger.Error("Cannot start the UI: " + e.Message);
+                return false;
             }
         }
 

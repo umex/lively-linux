@@ -31,6 +31,7 @@
     <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.kde.StatusNotifierItem.xml" Link="Tray\org.kde.StatusNotifierItem.xml" DBusGeneratorMode="Handler" Namespace="lively.Core.Tray.DBus" Visibility="internal" />
     <AdditionalFiles Include="..\lively.Ipc\dbus-xml\com.canonical.dbusmenu.xml" Link="Tray\com.canonical.dbusmenu.xml" DBusGeneratorMode="Handler" Namespace="lively.Core.Tray.DBus" Visibility="internal" />
     <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.kde.StatusNotifierWatcher.xml" Link="Tray\org.kde.StatusNotifierWatcher.xml" DBusGeneratorMode="Proxy" Namespace="lively.Core.Tray.DBus" Visibility="internal" />
+    <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.freedesktop.Notifications.xml" Link="Tray\org.freedesktop.Notifications.xml" DBusGeneratorMode="Proxy" Namespace="lively.Core.Tray.DBus" Visibility="internal" />
   </ItemGroup>
 
 </Project>
