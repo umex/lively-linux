@@ -38,12 +38,22 @@
         </Grid>
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24">
           <StackPanel Spacing="2">
+            <TextBlock Text="Close to system tray"/>
+            <TextBlock Classes="description"
+                       Text="When off, closing this window also stops the wallpapers and lively-daemon."/>
+          </StackPanel>
+          <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding CloseToTray}"/>
+        </Grid>
+        <!-- Phase 6.5: ShowTrayIcon is not used for now; see REVIVAL_PLAN.md.
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24">
+          <StackPanel Spacing="2">
             <TextBlock Text="Show tray icon"/>
             <TextBlock Classes="description"
                        Text="Show lively-daemon's icon in the system tray. Click it to open Lively; its menu pauses or resumes the wallpapers, closes them all or quits lively-daemon."/>
           </StackPanel>
           <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding ShowTrayIcon}"/>
         </Grid>
+        -->
 
         <TextBlock Classes="header" Text="Wallpaper"/>
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24">

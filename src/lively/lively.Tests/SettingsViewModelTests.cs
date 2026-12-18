@@ -28,7 +28,7 @@ public sealed class SettingsViewModelTests : IDisposable
     {
         core.Settings = new SettingsModel
         {
-            Startup = true, AnimatedPreviews = false, ShowTrayIcon = false, WallpaperVolume = 35, PauseOnBattery = true, PauseInPowerSaver = true,
+            Startup = true, AnimatedPreviews = false, CloseToTray = false, WallpaperVolume = 35, PauseOnBattery = true, PauseInPowerSaver = true,
         };
 
         var (vm, _) = await CreateAsync();
@@ -37,7 +37,7 @@ public sealed class SettingsViewModelTests : IDisposable
         Assert.Null(vm.StatusMessage);
         Assert.True(vm.Startup);
         Assert.False(vm.AnimatedPreviews);
-        Assert.False(vm.ShowTrayIcon);
+        Assert.False(vm.CloseToTray);
         Assert.Equal(35, vm.WallpaperVolume);
         Assert.True(vm.PauseOnBattery);
         Assert.True(vm.PauseInPowerSaver);
@@ -47,7 +47,7 @@ public sealed class SettingsViewModelTests : IDisposable
     [Fact]
     public async Task CreatedAfterTheLoad_TakesTheLoadedSettings()
     {
-        core.Settings = new SettingsModel { Startup = true, ShowTrayIcon = false };
+        core.Settings = new SettingsModel { Startup = true, CloseToTray = false };
         var store = new SettingsStore(core, echoWindow: TimeSpan.Zero);
         var library = new LibraryViewModel(core, [tmp.Path], a => a(), settings: store);
         await library.InitializeAsync();
@@ -56,7 +56,7 @@ public sealed class SettingsViewModelTests : IDisposable
 
         Assert.True(vm.IsCoreAvailable);
         Assert.True(vm.Startup);
-        Assert.False(vm.ShowTrayIcon);
+        Assert.False(vm.CloseToTray);
     }
 
     [Fact]
@@ -68,7 +68,7 @@ public sealed class SettingsViewModelTests : IDisposable
         Assert.False(vm.IsCoreAvailable);
         Assert.Equal("Reading the settings from lively-daemon…", vm.StatusMessage);
         Assert.True(vm.AnimatedPreviews);
-        Assert.True(vm.ShowTrayIcon);
+        Assert.True(vm.CloseToTray);
         Assert.False(vm.PauseOnBattery);
         Assert.False(vm.PauseInPowerSaver);
     }
@@ -92,7 +92,7 @@ public sealed class SettingsViewModelTests : IDisposable
     [Theory]
     [InlineData(nameof(SettingsViewModel.Startup))]
     [InlineData(nameof(SettingsViewModel.AnimatedPreviews))]
-    [InlineData(nameof(SettingsViewModel.ShowTrayIcon))]
+    [InlineData(nameof(SettingsViewModel.CloseToTray))]
     [InlineData(nameof(SettingsViewModel.PauseOnBattery))]
     [InlineData(nameof(SettingsViewModel.PauseInPowerSaver))]
     public async Task Switch_IsWrittenAtOnceKeepingTheOtherSettings(string name)
@@ -173,12 +173,12 @@ public sealed class SettingsViewModelTests : IDisposable
 
         core.RaiseSettingsChanged(new SettingsModel
         {
-            Startup = true, AnimatedPreviews = false, ShowTrayIcon = false, WallpaperVolume = 80, PauseOnBattery = true, PauseInPowerSaver = true,
+            Startup = true, AnimatedPreviews = false, CloseToTray = false, WallpaperVolume = 80, PauseOnBattery = true, PauseInPowerSaver = true,
         });
 
         Assert.True(vm.Startup);
         Assert.False(vm.AnimatedPreviews);
-        Assert.False(vm.ShowTrayIcon);
+        Assert.False(vm.CloseToTray);
         Assert.True(vm.PauseOnBattery);
         Assert.True(vm.PauseInPowerSaver);
         Assert.Equal(80, vm.WallpaperVolume);
@@ -202,16 +202,16 @@ public sealed class SettingsViewModelTests : IDisposable
         };
 
         vm.Startup = true;
-        vm.ShowTrayIcon = false; // a second click while the first write runs
+        vm.CloseToTray = false; // a second click while the first write runs
         core.RaiseSettingsChanged(new SettingsModel { Startup = false }); // older than the writes
         core.SetSettingsGate.SetResult();
         await vm.WriteTask;
 
         Assert.Equal([true], startup);
         Assert.True(vm.Startup);
-        Assert.False(vm.ShowTrayIcon);
+        Assert.False(vm.CloseToTray);
         Assert.True(core.Settings.Startup);
-        Assert.False(core.Settings.ShowTrayIcon);
+        Assert.False(core.Settings.CloseToTray);
     }
 
     [Fact]
@@ -288,15 +288,15 @@ public sealed class SettingsViewModelTests : IDisposable
         var (vm, _) = await CreateAsync();
         core.CallError = new DBusErrorReplyException(CoreErrors.Failed, "daemon is shutting down");
 
-        vm.ShowTrayIcon = false;
+        vm.CloseToTray = false;
         await vm.WriteTask;
 
         Assert.Equal("Could not change the setting: daemon is shutting down", vm.StatusMessage);
-        Assert.True(vm.ShowTrayIcon);
-        Assert.True(core.Settings.ShowTrayIcon);
+        Assert.True(vm.CloseToTray);
+        Assert.True(core.Settings.CloseToTray);
 
         core.CallError = null;
-        vm.ShowTrayIcon = false;
+        vm.CloseToTray = false;
         await vm.WriteTask;
         Assert.Null(vm.StatusMessage);
     }
