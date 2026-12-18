@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using lively.Ipc;
@@ -19,6 +21,10 @@ namespace lively.Services
     /// is not applied, as it may be older than what was just written (signals and call replies reach the UI thread
     /// on different paths). The echo of the last write is dropped; any other such signal makes the store read the
     /// settings again once the window is over.
+    /// </para>
+    /// <para>
+    /// Writes that wait or run are pending: <see cref="Intended"/> has their changes before the core confirms them, and
+    /// <see cref="WaitForWritesAsync"/> waits for them, for example before the UI exits.
     /// </para>
     /// </remarks>
     public sealed class SettingsStore
@@ -42,6 +48,8 @@ namespace lively.Services
         private bool missed;
         // JSON of the settings this store wrote last, until their echo came: recognises that one signal.
         private string? lastWritten;
+        // Writes that wait or run, in the order they were asked for.
+        private readonly List<PendingWrite> pendingWrites = [];
 
         /// <param name="core">Client of lively-daemon, null when the core is not reachable.</param>
         /// <param name="post">Runs core events on the UI thread; inline when null.</param>
@@ -60,6 +68,39 @@ namespace lively.Services
 
         /// <summary>The core's settings as last read, written or signalled; null until first read.</summary>
         public SettingsModel? Current { get; private set; }
+
+        /// <summary>
+        /// The settings as they will be once the pending writes succeed: a copy of <see cref="Current"/> with the change
+        /// of each write that waits or runs applied, in order. <see cref="Current"/> itself when none is pending; null
+        /// until first read. A write that fails is no longer pending, so its change is gone from here.
+        /// </summary>
+        public SettingsModel? Intended
+        {
+            get
+            {
+                if (Current == null || pendingWrites.Count == 0)
+                {
+                    return Current;
+                }
+                var settings = Copy(Current);
+                foreach (var write in pendingWrites)
+                {
+                    try
+                    {
+                        write.Change(settings);
+                    }
+                    catch (Exception e)
+                    {
+                        // Its write fails the same way.
+                        Logger.Debug("A pending settings change failed on the copy: " + e.Message);
+                    }
+                }
+                return settings;
+            }
+        }
+
+        /// <summary>True while a write waits or runs.</summary>
+        public bool HasPendingWrites => pendingWrites.Count > 0;
 
         /// <summary>True once the settings were read from the core, until it goes away or <see cref="SetUnavailable"/>.</summary>
         public bool IsAvailable { get; private set; }
@@ -94,6 +135,39 @@ namespace lively.Services
         public Task<bool> UpdateAsync(Func<SettingsModel, bool> change)
         {
             ArgumentNullException.ThrowIfNull(change);
+            var write = new PendingWrite(change);
+            pendingWrites.Add(write);
+            write.Task = UpdateCoreAsync(write);
+            return write.Task;
+        }
+
+        /// <summary>
+        /// Completes once every write that waits or runs now is over, written or failed; it never throws. Writes asked
+        /// for later are not waited for. The writes continue on the UI thread, which must not be blocked meanwhile.
+        /// </summary>
+        public Task WaitForWritesAsync()
+        {
+            if (pendingWrites.Count == 0)
+            {
+                return Task.CompletedTask;
+            }
+            return Task.WhenAll(pendingWrites.Select(w => w.Task)).ContinueWith(_ => { }, TaskScheduler.Default);
+        }
+
+        private async Task<bool> UpdateCoreAsync(PendingWrite write)
+        {
+            try
+            {
+                return await WriteAsync(write.Change);
+            }
+            finally
+            {
+                pendingWrites.Remove(write);
+            }
+        }
+
+        private Task<bool> WriteAsync(Func<SettingsModel, bool> change)
+        {
             return RunAsync(async () =>
             {
                 var client = RequireCore();
@@ -239,5 +313,14 @@ namespace lively.Services
         }
 
         private static string Serialize(SettingsModel settings) => JsonConvert.SerializeObject(settings, Formatting.None);
+
+        private static SettingsModel Copy(SettingsModel settings) => JsonConvert.DeserializeObject<SettingsModel>(Serialize(settings))!;
+
+        private sealed class PendingWrite(Func<SettingsModel, bool> change)
+        {
+            public Func<SettingsModel, bool> Change { get; } = change;
+
+            public Task<bool> Task { get; set; } = System.Threading.Tasks.Task.FromResult(false);
+        }
     }
 }
