@@ -806,6 +806,13 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#single-instance)):
     - The test of `Quit` with no owner took 25 s: its activation file only touched a mark and
       exited 0, and dbus-daemon waits for such a service until its activation timeout. The file
       now touches the mark and exits 1, so the activation fails at once (`Spawn.ChildExited`).
+    - The exit's wait for settings writes caught `InvalidOperationException` around
+      `Dispatcher.RunJobs`, which also rethrows whatever a queued job throws: an unrelated job's
+      `InvalidOperationException` ended the wait, and any other type escaped the exit and skipped
+      `Quit`. During the wait a `Dispatcher.UnhandledException` handler now logs a job's exception
+      and marks it handled, so the wait goes on; the wait runs only on the UI thread
+      (`CheckAccess`, as `RunJobs` does not check), and whatever `RunJobs` still throws (processing
+      disabled) is logged and ends the wait. Not tested automatically (Avalonia's dispatcher).
 - Not tested automatically: the UI's own exit on `Quitting`, its wait for pending writes and its
   `Quit` on close (Avalonia's lifetime in `App`); that is the manual test.
 

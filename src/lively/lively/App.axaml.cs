@@ -187,7 +187,8 @@ namespace lively
         /// <summary>
         /// Waits at most <see cref="ExitWriteTimeout"/> for the settings writes that are still pending. They continue on
         /// the UI thread, so its queued jobs keep running meanwhile; window and input events are not handled. After the
-        /// bound the store's <see cref="SettingsStore.Intended"/> settings still include the writes.
+        /// bound the store's <see cref="SettingsStore.Intended"/> settings still include the writes. Never throws: a
+        /// queued job that throws is logged, and the wait goes on.
         /// </summary>
         private static void WaitForSettingsWrites(SettingsStore settings)
         {
@@ -195,24 +196,49 @@ namespace lively
             {
                 return;
             }
+            var dispatcher = Dispatcher.UIThread;
+            if (!dispatcher.CheckAccess())
+            {
+                // RunJobs does not check the thread: it would run the UI thread's jobs on this one.
+                Logger.Warn("Cannot wait for the settings writes: not on the UI thread.");
+                return;
+            }
             var writes = settings.WaitForWritesAsync();
             var deadline = DateTime.UtcNow + ExitWriteTimeout;
+            // A job's exception goes to the handler instead of out of RunJobs, which rethrows it otherwise.
+            dispatcher.UnhandledException += OnJobFailed;
             try
             {
                 while (!writes.IsCompleted && DateTime.UtcNow < deadline)
                 {
-                    Dispatcher.UIThread.RunJobs(DispatcherPriority.Default);
+                    try
+                    {
+                        dispatcher.RunJobs(DispatcherPriority.Default);
+                    }
+                    catch (Exception e)
+                    {
+                        // RunJobs' own: dispatcher processing is disabled, which Avalonia does not expose to check first,
+                        // and every try fails the same way. (Or a job's, if an UnhandledExceptionFilter kept it from the
+                        // handler; the app sets none.) The writes stay pending.
+                        Logger.Warn("Cannot wait for the settings writes: running the UI thread's jobs failed: " + e);
+                        break;
+                    }
                     writes.Wait(TimeSpan.FromMilliseconds(10));
                 }
             }
-            catch (InvalidOperationException e)
+            finally
             {
-                // Dispatcher processing is disabled; the writes stay pending.
-                Logger.Warn("Cannot wait for the settings writes: " + e.Message);
+                dispatcher.UnhandledException -= OnJobFailed;
             }
             if (!writes.IsCompleted)
             {
                 Logger.Warn($"Settings writes not finished within {ExitWriteTimeout.TotalSeconds:0} s.");
+            }
+
+            static void OnJobFailed(object sender, DispatcherUnhandledExceptionEventArgs e)
+            {
+                Logger.Error("A UI job failed while the exit waited for the settings writes: " + e.Exception);
+                e.Handled = true;
             }
         }
 
