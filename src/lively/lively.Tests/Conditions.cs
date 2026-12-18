@@ -33,6 +33,21 @@ public sealed class DBusFactAttribute : FactAttribute
     }
 }
 
+/// <summary>
+/// Runs only where dbus-daemon is on PATH, for tests with a <see cref="PrivateBus"/>. With CI=true it never skips.
+/// </summary>
+public sealed class PrivateBusFactAttribute : FactAttribute
+{
+    public PrivateBusFactAttribute()
+    {
+        if (MpvWaylandFactAttribute.FindOnPath("dbus-daemon") == null
+            && !string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase))
+        {
+            Skip = "Needs dbus-daemon on PATH.";
+        }
+    }
+}
+
 /// <summary>Runs only where libwayland-client.so.0 can be loaded (no compositor needed).</summary>
 public sealed class WaylandLibFactAttribute : FactAttribute
 {

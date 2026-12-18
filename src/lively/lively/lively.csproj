@@ -32,6 +32,9 @@
 	  <ProjectReference Include="..\lively.Player.Web\lively.Player.Web.proj" ReferenceOutputAssembly="false" />
 	</ItemGroup>
 	<ItemGroup>
+	  <InternalsVisibleTo Include="lively.Tests" />
+	</ItemGroup>
+	<ItemGroup>
 	  <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.freedesktop.Application.xml" Link="DBus\org.freedesktop.Application.xml" DBusGeneratorMode="Handler" Namespace="lively.DBus" Visibility="internal" />
 	</ItemGroup>
 </Project>

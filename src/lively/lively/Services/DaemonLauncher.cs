@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using lively.Common;
 using lively.Core.Wallpapers;
 using lively.Ipc;
+using lively.Ipc.DBus;
 using Tmds.DBus.Protocol;
 
 namespace lively.Services
@@ -13,6 +14,10 @@ namespace lively.Services
     /// Makes sure lively-daemon owns its bus name: by D-Bus activation when an activation file is installed
     /// (lively-daemon --install-user), else by starting the lively-daemon deployed next to the UI.
     /// </summary>
+    /// <remarks>
+    /// A daemon that is stopping (GetStopping) still owns the name until its players are closed. A new daemon cannot
+    /// start before the name is free, so the launcher waits for it to go and then starts one as usual.
+    /// </remarks>
     internal static class DaemonLauncher
     {
         private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
@@ -22,14 +27,42 @@ namespace lively.Services
         /// <summary>After a failed activation, how long a daemon that is starting anyway may take to show up.</summary>
         private static readonly TimeSpan ActivationGrace = TimeSpan.FromSeconds(2);
 
+        /// <summary>How long a daemon that is stopping may take to release its name.</summary>
+        private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(15);
+
+        private const string UnknownMethod = "org.freedesktop.DBus.Error.UnknownMethod";
+
         /// <returns>True once the daemon owns <see cref="Constants.DBus.DaemonBusName"/>.</returns>
-        public static async Task<bool> EnsureRunningAsync(DBusConnection connection, TimeSpan timeout)
+        public static Task<bool> EnsureRunningAsync(DBusConnection connection, TimeSpan timeout) =>
+            EnsureRunningAsync(connection, timeout, Constants.DBus.DaemonBusName, StopTimeout, SpawnAsync);
+
+        /// <param name="timeout">How long a daemon that is started may take to own <paramref name="busName"/>.</param>
+        /// <param name="busName">The daemon's bus name; tests use their own.</param>
+        /// <param name="stopTimeout">How long a daemon that is stopping may take to release <paramref name="busName"/>.</param>
+        /// <param name="spawn">
+        /// Starts the daemon when activation is not possible and returns true once it owns the name (it is given the
+        /// name's watcher and <paramref name="timeout"/>); tests start their own.
+        /// </param>
+        /// <returns>True once a daemon that is not stopping owns <paramref name="busName"/>.</returns>
+        internal static async Task<bool> EnsureRunningAsync(DBusConnection connection, TimeSpan timeout, string busName,
+            TimeSpan stopTimeout, Func<NameOwnerWatcher, TimeSpan, Task<bool>> spawn)
         {
-            using var watcher = await connection.WatchNameOwnerAsync(Constants.DBus.DaemonBusName).ConfigureAwait(false);
-            if (watcher.GetCurrentOwner() != null)
+            using var watcher = await connection.WatchNameOwnerAsync(busName).ConfigureAwait(false);
+            if (watcher.GetCurrentOwner() is { } owner)
             {
-                Logger.Info("lively-daemon is running.");
-                return true;
+                if (!await IsStoppingAsync(connection, owner).ConfigureAwait(false))
+                {
+                    Logger.Info("lively-daemon is running.");
+                    return true;
+                }
+                Logger.Info("lively-daemon is stopping: waiting for it to exit before starting it again.");
+                if (!await WaitForOwnerChangeAsync(watcher, owner, stopTimeout).ConfigureAwait(false))
+                {
+                    Logger.Error($"lively-daemon is stopping and did not exit within {stopTimeout.TotalSeconds:0} s.");
+                    return false;
+                }
+                // Started below as usual. If another daemon took the name meanwhile, activation answers "running", and
+                // a spawned daemon exits with code 2.
             }
 
             using (var cts = new CancellationTokenSource(timeout))
@@ -37,7 +70,7 @@ namespace lively.Services
                 try
                 {
                     // The bus replies once the activated daemon owns the name, or when it failed to start.
-                    var result = await DBusActivation.StartServiceByNameAsync(connection, Constants.DBus.DaemonBusName)
+                    var result = await DBusActivation.StartServiceByNameAsync(connection, busName)
                         .WaitAsync(cts.Token).ConfigureAwait(false);
                     await watcher.WaitForOwnerAsync(cts.Token).ConfigureAwait(false);
                     Logger.Info(result == DBusActivation.StartReplyAlreadyRunning
@@ -67,7 +100,49 @@ namespace lively.Services
                 }
             }
 
-            return await SpawnAsync(watcher, timeout).ConfigureAwait(false);
+            return await spawn(watcher, timeout).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Asks the daemon whether it is stopping, at its unique name, which the bus never activates. A daemon from
+        /// before GetStopping is not stopping; one whose unique name is gone is.
+        /// </summary>
+        /// <param name="owner">The owner, as <see cref="NameOwnerWatcher.GetCurrentOwner"/> gives it.</param>
+        private static async Task<bool> IsStoppingAsync(DBusConnection connection, string owner)
+        {
+            var uniqueName = NameOwnerWatcher.GetOwnerBusName(owner);
+            try
+            {
+                return await new Core1(connection, uniqueName, Constants.DBus.CoreObjectPath).GetStoppingAsync()
+                    .ConfigureAwait(false);
+            }
+            catch (DBusErrorReplyException e) when (e.ErrorName == UnknownMethod)
+            {
+                return false; // a daemon from before GetStopping
+            }
+            catch (DBusErrorReplyException e) when (e.ErrorName is DBusActivation.NameHasNoOwner or DBusActivation.ServiceUnknown)
+            {
+                return true; // exited since
+            }
+            catch (DBusErrorReplyException e)
+            {
+                Logger.Warn("Asking lively-daemon whether it is stopping failed: " + e.Message);
+                return false;
+            }
+        }
+
+        /// <returns>False when <paramref name="owner"/> still owns the name after <paramref name="timeout"/>.</returns>
+        private static async Task<bool> WaitForOwnerChangeAsync(NameOwnerWatcher watcher, string owner, TimeSpan timeout)
+        {
+            try
+            {
+                await Task.Delay(timeout, watcher.GetOwnerChangedCancellationToken(owner)).ConfigureAwait(false);
+                return false;
+            }
+            catch (OperationCanceledException)
+            {
+                return true;
+            }
         }
 
         private static async Task<bool> WaitForOwnerAsync(NameOwnerWatcher watcher, TimeSpan timeout)
