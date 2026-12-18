@@ -803,6 +803,9 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#single-instance)):
       `StopAsync`. Only the first of these marks and sends, so `Quitting` goes out once. Tests:
       `GetStopping` is true and `Quitting` was seen when the `Quit` reply arrives, and a second
       mark sends nothing.
+    - The test of `Quit` with no owner took 25 s: its activation file only touched a mark and
+      exited 0, and dbus-daemon waits for such a service until its activation timeout. The file
+      now touches the mark and exits 1, so the activation fails at once (`Spawn.ChildExited`).
 - Not tested automatically: the UI's own exit on `Quitting`, its wait for pending writes and its
   `Quit` on close (Avalonia's lifetime in `App`); that is the manual test.
 
