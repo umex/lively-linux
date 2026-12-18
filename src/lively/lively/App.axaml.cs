@@ -27,14 +27,17 @@ namespace lively
         /// <summary>Bound for the calls to lively-daemon while the UI exits.</summary>
         private static readonly TimeSpan ExitCallTimeout = TimeSpan.FromSeconds(2);
 
+        /// <summary>How long the UI's exit waits for settings writes that are still pending.</summary>
+        private static readonly TimeSpan ExitWriteTimeout = TimeSpan.FromSeconds(1);
+
         /// <summary>
         /// Application services, available once framework initialization has completed.
         /// </summary>
         public static IServiceProvider Services { get; private set; } = null!;
 
         private ApplicationActivationHandler? activationHandler;
-        // Set by the main window's Closing event (see CloseBehavior), read on exit. UI thread only.
-        private bool quitDaemonOnExit;
+        // Set by the main window's Closing event, read on exit (see CloseBehavior). UI thread only.
+        private WindowCloseReason? closeReason;
         private bool exiting;
 
         public override void Initialize()
@@ -140,15 +143,10 @@ namespace lively
             }
         }
 
-        /// <summary>Decides whether this close quits lively-daemon on exit; only the user's close can.</summary>
+        /// <summary>Keeps the reason: on exit it decides whether lively-daemon quits too; only the user's close can.</summary>
         private void OnMainWindowClosing(object? sender, WindowClosingEventArgs e)
         {
-            var settings = Services.GetRequiredService<SettingsStore>();
-            quitDaemonOnExit = CloseBehavior.QuitsDaemon(e.CloseReason, settings.IsAvailable, settings.Current);
-            if (quitDaemonOnExit)
-            {
-                Logger.Info("Window closed with Close to system tray off: lively-daemon quits too.");
-            }
+            closeReason = e.CloseReason;
         }
 
         /// <summary>
@@ -174,11 +172,47 @@ namespace lively
             }
             if (Services.GetService<ICoreClient>() is { } client)
             {
-                if (quitDaemonOnExit)
+                var settings = Services.GetRequiredService<SettingsStore>();
+                // A switch flipped just before the close is written, and the decision uses it.
+                WaitForSettingsWrites(settings);
+                if (closeReason is { } reason && CloseBehavior.QuitsDaemon(reason, settings))
                 {
+                    Logger.Info("Window closed with Close to system tray off: lively-daemon quits too.");
                     QuitDaemon(client);
                 }
                 client.DisposeAsync().AsTask().Wait(ExitCallTimeout);
+            }
+        }
+
+        /// <summary>
+        /// Waits at most <see cref="ExitWriteTimeout"/> for the settings writes that are still pending. They continue on
+        /// the UI thread, so its queued jobs keep running meanwhile; window and input events are not handled. After the
+        /// bound the store's <see cref="SettingsStore.Intended"/> settings still include the writes.
+        /// </summary>
+        private static void WaitForSettingsWrites(SettingsStore settings)
+        {
+            if (!settings.HasPendingWrites)
+            {
+                return;
+            }
+            var writes = settings.WaitForWritesAsync();
+            var deadline = DateTime.UtcNow + ExitWriteTimeout;
+            try
+            {
+                while (!writes.IsCompleted && DateTime.UtcNow < deadline)
+                {
+                    Dispatcher.UIThread.RunJobs(DispatcherPriority.Default);
+                    writes.Wait(TimeSpan.FromMilliseconds(10));
+                }
+            }
+            catch (InvalidOperationException e)
+            {
+                // Dispatcher processing is disabled; the writes stay pending.
+                Logger.Warn("Cannot wait for the settings writes: " + e.Message);
+            }
+            if (!writes.IsCompleted)
+            {
+                Logger.Warn($"Settings writes not finished within {ExitWriteTimeout.TotalSeconds:0} s.");
             }
         }
 

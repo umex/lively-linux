@@ -336,4 +336,109 @@ public sealed class SettingsStoreTests
         Assert.False(store.IsAvailable);
         Assert.Equal(1, raised);
     }
+
+    private static Func<SettingsModel, bool> SetCloseToTray(bool value) => s =>
+    {
+        if (s.CloseToTray == value)
+        {
+            return false;
+        }
+        s.CloseToTray = value;
+        return true;
+    };
+
+    [Fact]
+    public async Task Intended_HasAPendingWrite_UntilItIsWritten()
+    {
+        var store = CreateStore();
+        await store.LoadAsync();
+        Assert.Same(store.Current, store.Intended);
+        Assert.False(store.HasPendingWrites);
+        core.SetSettingsGate = new TaskCompletionSource();
+
+        var update = store.UpdateAsync(SetCloseToTray(false));
+
+        Assert.True(store.HasPendingWrites);
+        Assert.True(store.Current!.CloseToTray);
+        Assert.False(store.Intended!.CloseToTray);
+        // A copy: the change is not in the store's settings before the core has it.
+        Assert.NotSame(store.Current, store.Intended);
+        var writes = store.WaitForWritesAsync();
+        Assert.False(writes.IsCompleted);
+
+        core.SetSettingsGate.SetResult();
+        await writes.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(update.IsCompletedSuccessfully);
+        Assert.False(store.HasPendingWrites);
+        Assert.False(store.Current.CloseToTray);
+        Assert.Same(store.Current, store.Intended);
+    }
+
+    [Fact]
+    public async Task Intended_HasWritesThatWait_InOrder()
+    {
+        var store = CreateStore();
+        await store.LoadAsync();
+        core.SetSettingsGate = new TaskCompletionSource();
+
+        var first = store.UpdateAsync(SetVolume(10));
+        var second = store.UpdateAsync(SetVolume(20));
+        var third = store.UpdateAsync(SetCloseToTray(false));
+
+        Assert.Equal(20, store.Intended!.WallpaperVolume);
+        Assert.False(store.Intended.CloseToTray);
+        Assert.Equal(0, store.Current!.WallpaperVolume);
+        core.SetSettingsGate.SetResult();
+        await store.WaitForWritesAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(first.IsCompletedSuccessfully && second.IsCompletedSuccessfully && third.IsCompletedSuccessfully);
+        Assert.Equal(20, store.Current.WallpaperVolume);
+        Assert.False(store.Current.CloseToTray);
+    }
+
+    [Fact]
+    public async Task Intended_AfterAFailedWrite_IsTheCoresValue_AndTheWaitDoesNotThrow()
+    {
+        var store = CreateStore();
+        await store.LoadAsync();
+        core.SetSettingsGate = new TaskCompletionSource();
+        core.CallError = new DBusErrorReplyException(CoreErrors.Failed, "daemon is shutting down");
+
+        var update = store.UpdateAsync(SetCloseToTray(false));
+        Assert.False(store.Intended!.CloseToTray);
+        var writes = store.WaitForWritesAsync();
+        core.SetSettingsGate.SetResult();
+
+        await writes.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.ThrowsAsync<DBusErrorReplyException>(() => update);
+        Assert.False(store.HasPendingWrites);
+        Assert.True(store.Intended!.CloseToTray);
+        Assert.Same(store.Current, store.Intended);
+    }
+
+    [Fact]
+    public async Task WaitForWrites_DoesNotWaitForWritesAskedLater()
+    {
+        var store = CreateStore();
+        await store.LoadAsync();
+        Assert.True(store.WaitForWritesAsync().IsCompleted);
+        var firstGate = new TaskCompletionSource();
+        core.SetSettingsGate = firstGate;
+        var first = store.UpdateAsync(SetVolume(10));
+        var writes = store.WaitForWritesAsync();
+        // Asked for after the wait; it runs after the first one, and its read is held.
+        var secondGate = new TaskCompletionSource();
+        core.NextGetSettingsGate = secondGate;
+        var second = store.UpdateAsync(SetVolume(20));
+
+        firstGate.SetResult();
+        await writes.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(first.IsCompletedSuccessfully);
+        Assert.False(second.IsCompleted);
+        Assert.True(store.HasPendingWrites);
+        Assert.Equal(20, store.Intended!.WallpaperVolume);
+        secondGate.SetResult();
+        await second.WaitAsync(TimeSpan.FromSeconds(10));
+    }
 }

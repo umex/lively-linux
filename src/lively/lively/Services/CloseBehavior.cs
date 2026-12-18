@@ -21,5 +21,13 @@ namespace lively.Services
         /// <param name="settings">The core's settings as last read; null when never read.</param>
         public static bool QuitsDaemon(WindowCloseReason reason, bool settingsAvailable, SettingsModel? settings) =>
             reason == WindowCloseReason.WindowClosing && settingsAvailable && settings is { CloseToTray: false };
+
+        /// <summary>
+        /// <see cref="QuitsDaemon(WindowCloseReason, bool, SettingsModel?)"/> with the user's latest choice: the store's
+        /// <see cref="SettingsStore.Intended"/> settings, which include a write that is still pending. A write that
+        /// failed is not included, so the value before it counts.
+        /// </summary>
+        public static bool QuitsDaemon(WindowCloseReason reason, SettingsStore settings) =>
+            QuitsDaemon(reason, settings.IsAvailable, settings.Intended);
     }
 }
