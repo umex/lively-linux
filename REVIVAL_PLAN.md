@@ -849,6 +849,19 @@ Notes on what was built (details in [docs/ipc.md](docs/ipc.md#single-instance)):
     same compositor stays stopped. Tests: the forced event after a failure or a new watch
     connection, the watch against a socket that closes and comes back, and the service's restore
     in each order, paused while auto-paused, not after a plain crash, not during shutdown.
+  - Review:
+    - The notification body is escaped (`&`, `<`, `>`, `&` first): Plasma advertises
+      `body-markup`, so the hint's `<configuration>` was taken as a tag, and a program path with
+      `<` or `&` would have been too. The hint now names `bin/Debug/net10.0 or bin/Release/net10.0`.
+      Test: the body of a fake server's notification for a path with `<`, `>` and `&`.
+    - `ExecStart=` doubles `$` only in the arguments: systemd substitutes no variables in the
+      program's path, so `$$` there named a program that does not exist (checked with
+      `systemd-analyze --user verify` on scratch units). `%%` stays in every word. Tests: a program
+      path and arguments with `$` and `%`.
+    - A player that survives a compositor restart keeps the generation it started under, so its
+      first own crash afterwards is restarted once. Documented, not changed: moving survivors to the
+      new generation when `DisplaysChanged` is handled is not race-free, as a player that died with
+      the compositor can still be listed then, and a wrong guess would leave a wallpaper stopped.
 
 ### Phase 7 — More desktops
 
