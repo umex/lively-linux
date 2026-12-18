@@ -87,17 +87,19 @@ namespace lively.Core.DBus
         }
 
         /// <summary>
-        /// Sends the Quitting signal, which tells clients that the daemon stops and releases its name next. It only
-        /// queues the message; a failure (a closed connection) is logged. Does nothing before a successful start or
-        /// after dispose.
+        /// Marks the daemon as stopping, so that GetStopping returns true until the name goes, then sends the Quitting
+        /// signal, which tells clients that the daemon stops and releases its name next. It only queues the message; a
+        /// failure (a closed connection) is logged. Does nothing before a successful start or after dispose.
         /// </summary>
-        public void EmitQuitting()
+        public void MarkStopping()
         {
             var h = handler;
             if (h == null)
             {
                 return;
             }
+            // First: a client that gets Quitting and starts a new daemon at once finds this one stopping.
+            h.MarkStopping();
             try
             {
                 h.EmitQuitting();
@@ -118,9 +120,10 @@ namespace lively.Core.DBus
             }
             handler = null;
             h.Detach();
+            // The name first: until it goes, GetStopping still answers (a missing object would look like a daemon from
+            // before GetStopping, which is not stopping).
             try
             {
-                h.Connection.RemoveMethodHandler(h.Path);
                 if (busName != null)
                 {
                     await h.Connection.ReleaseNameAsync(busName).ConfigureAwait(false);
@@ -129,6 +132,14 @@ namespace lively.Core.DBus
             catch (Exception e) when (e is DBusExceptionBase or ObjectDisposedException or InvalidOperationException)
             {
                 Logger.Debug("Releasing the bus name failed: " + e.Message);
+            }
+            try
+            {
+                h.Connection.RemoveMethodHandler(h.Path);
+            }
+            catch (Exception e) when (e is ObjectDisposedException or InvalidOperationException)
+            {
+                Logger.Debug("Removing the Core1 object failed: " + e.Message);
             }
         }
     }

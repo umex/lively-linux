@@ -684,7 +684,7 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
         // As lively-daemon's stop does: Quitting first, the name last.
         onQuit = async () =>
         {
-            server.EmitQuitting();
+            server.MarkStopping();
             await server.DisposeAsync();
         };
 
@@ -693,7 +693,23 @@ public sealed class DBusIntegrationTests : IAsyncLifetime
         await Wait.UntilAsync(() => seen.Contains("AvailableChanged False"), "AvailableChanged(false)");
         Assert.Equal(["Quitting", "AvailableChanged False"], seen);
         // After dispose there is no object to send it from: nothing is sent, nothing is thrown.
-        server.EmitQuitting();
+        server.MarkStopping();
+    }
+
+    [DBusFact]
+    public async Task GetStopping_IsTrueForAClientThatGotQuitting()
+    {
+        await StartAsync();
+        var server = disposables.OfType<CoreDBusServer>().First();
+        var proxy = new Core1(await ConnectAsync(), busName, Constants.DBus.CoreObjectPath);
+        Assert.False(await proxy.GetStoppingAsync());
+        var stoppingAtQuitting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.Quitting += (_, _) => _ = proxy.GetStoppingAsync().ContinueWith(
+            t => stoppingAtQuitting.TrySetResult(t.IsCompletedSuccessfully && t.Result), TaskScheduler.Default);
+
+        server.MarkStopping();
+
+        Assert.True(await stoppingAtQuitting.Task.WaitAsync(Timeout));
     }
 
     [DBusFact]

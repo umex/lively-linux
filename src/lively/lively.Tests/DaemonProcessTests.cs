@@ -2,9 +2,13 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using lively.Common;
+using lively.Common.Helpers.Storage;
 using lively.Core.Wallpapers;
 using lively.Daemon;
 using lively.Ipc;
+using lively.Ipc.DBus;
+using lively.Models;
+using lively.Services;
 using Tmds.DBus.Protocol;
 
 namespace lively.Tests;
@@ -31,7 +35,17 @@ public sealed class DaemonProcessTests : IDisposable
         tmp.Dispose();
     }
 
-    private ProcessStartInfo DaemonStartInfo(string[] args)
+    /// <summary>The daemon's XDG directories, in the test's folder.</summary>
+    private Dictionary<string, string> DaemonEnvironment() => new()
+    {
+        ["XDG_CONFIG_HOME"] = tmp.CreateDirectory("config"),
+        ["XDG_DATA_HOME"] = tmp.CreateDirectory("data"),
+        ["XDG_STATE_HOME"] = tmp.CreateDirectory("state"),
+        ["XDG_CACHE_HOME"] = tmp.CreateDirectory("cache"),
+    };
+
+    /// <param name="busAddress">The session bus to use; null for the test's own.</param>
+    private ProcessStartInfo DaemonStartInfo(string[] args, string? busAddress = null)
     {
         var launch = PlayerExecutableResolver.Resolve("lively-daemon", args);
         var psi = new ProcessStartInfo(launch.FileName)
@@ -44,16 +58,23 @@ public sealed class DaemonProcessTests : IDisposable
         {
             psi.ArgumentList.Add(a);
         }
-        psi.Environment["XDG_CONFIG_HOME"] = tmp.CreateDirectory("config");
-        psi.Environment["XDG_DATA_HOME"] = tmp.CreateDirectory("data");
-        psi.Environment["XDG_STATE_HOME"] = tmp.CreateDirectory("state");
-        psi.Environment["XDG_CACHE_HOME"] = tmp.CreateDirectory("cache");
+        foreach (var (key, value) in DaemonEnvironment())
+        {
+            psi.Environment[key] = value;
+        }
+        if (busAddress != null)
+        {
+            psi.Environment["DBUS_SESSION_BUS_ADDRESS"] = busAddress;
+        }
         return psi;
     }
 
-    private Process StartDaemon(params string[] args)
+    private Process StartDaemon(params string[] args) => StartDaemonOnBus(null, args);
+
+    /// <param name="busAddress">The session bus to use; null for the test's own.</param>
+    private Process StartDaemonOnBus(string? busAddress, params string[] args)
     {
-        var process = Process.Start(DaemonStartInfo(args))!;
+        var process = Process.Start(DaemonStartInfo(args, busAddress))!;
         process.OutputDataReceived += (_, _) => { };
         process.ErrorDataReceived += (_, _) => { };
         process.BeginOutputReadLine();
@@ -124,6 +145,60 @@ public sealed class DaemonProcessTests : IDisposable
         Assert.Equal(0, daemon.ExitCode);
         await Wait.UntilAsync(() => seen.Contains("AvailableChanged False"), "AvailableChanged(false)");
         Assert.Equal(["Quitting", "AvailableChanged False"], seen);
+    }
+
+    [PrivateBusFact]
+    public async Task StartingLively_WhileTheDaemonStops_WaitsForIt_AndStartsANewOne()
+    {
+        // A bus of the test's own, with an activation file for lively-daemon: activation on the session bus could
+        // start the user's installed daemon.
+        string[] args = ["--no-restore", "--displays", "DP-1:1920x1080@0,0"];
+        var exec = UserInstaller.QuoteExec(PlayerExecutableResolver.Resolve("lively-daemon", args), desktopEntry: false);
+        using var bus = PrivateBus.Start([(Constants.DBus.DaemonBusName, exec)], DaemonEnvironment());
+        using var connection = new DBusConnection(bus.Address);
+        await connection.ConnectAsync();
+        using var watcher = await connection.WatchNameOwnerAsync(Constants.DBus.DaemonBusName);
+
+        var first = StartDaemonOnBus(bus.Address, args);
+        string firstOwner;
+        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+        {
+            firstOwner = await watcher.WaitForOwnerAsync(cts.Token);
+        }
+        await using var client = new CoreClient(connection);
+        var quitting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.Quitting += (_, _) => quitting.TrySetResult();
+        await client.ConnectAsync();
+        // Its player takes 2 s to close (the dummy's close delay, passed on from LivelyInfo.json): so does the stop.
+        var slow = WallpaperFixture.Create(tmp, "slow", "Slow");
+        var info = Path.Combine(slow, "LivelyInfo.json");
+        var model = JsonStorage<LivelyInfoModel>.LoadData(info)!;
+        model.Arguments = "--dummy-close-delay 2000";
+        JsonStorage<LivelyInfoModel>.StoreData(info, model);
+        await client.SetWallpaperAsync(slow, "DP-1");
+
+        await client.QuitAsync();
+        await quitting.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        var firstCore = new Core1(connection, NameOwnerWatcher.GetOwnerBusName(firstOwner), Constants.DBus.CoreObjectPath);
+        Assert.True(await firstCore.GetStoppingAsync());
+
+        // As the UI does when it starts now.
+        Assert.True(await DaemonLauncher.EnsureRunningAsync(connection, TimeSpan.FromSeconds(20)));
+
+        await first.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal(0, first.ExitCode);
+        var secondOwner = watcher.GetCurrentOwner();
+        Assert.NotNull(secondOwner);
+        Assert.NotEqual(firstOwner, secondOwner);
+        Assert.Equal(["DP-1"], (await client.GetDisplaysAsync()).Select(x => x.Id));
+        Assert.False(await new Core1(connection, NameOwnerWatcher.GetOwnerBusName(secondOwner), Constants.DBus.CoreObjectPath)
+            .GetStoppingAsync());
+
+        // The activated daemon is the bus's child, not the test's: quit it.
+        await client.QuitAsync();
+        await Task.Delay(TimeSpan.FromSeconds(20), watcher.GetOwnerChangedCancellationToken(secondOwner))
+            .ContinueWith(_ => { }, TaskScheduler.Default);
+        Assert.Null(watcher.GetCurrentOwner());
     }
 
     private const int SigTerm = 15;

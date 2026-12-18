@@ -29,6 +29,8 @@ namespace lively.Core.DBus
         private readonly WallpaperPropertiesService propertiesService;
         private readonly Action quit;
         private bool attached;
+        // Set once by MarkStopping, read by GetStopping on any thread.
+        private volatile bool stopping;
 
         public CoreDBusHandler(DBusConnection connection, string path, IWallpaperService wallpaperService,
             IDisplayManager displayManager, ISettingsService settingsService, VideoImporter importer,
@@ -276,6 +278,12 @@ namespace lively.Core.DBus
             return ValueTask.CompletedTask;
         }
 
+        /// <summary>Reads only the flag: it answers until the name goes, while the services close.</summary>
+        public ValueTask<bool> GetStoppingAsync()
+        {
+            return ValueTask.FromResult(stopping);
+        }
+
         protected override void HandleException(MethodContext context, Exception ex)
         {
             if (ex is not DBusErrorReplyException)
@@ -350,6 +358,12 @@ namespace lively.Core.DBus
         }
 
         #endregion
+
+        /// <summary>GetStopping returns true from now on.</summary>
+        public void MarkStopping()
+        {
+            stopping = true;
+        }
 
         /// <summary>Sends Quitting; it does not wait for the bus.</summary>
         public void EmitQuitting()

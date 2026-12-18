@@ -10,7 +10,10 @@ namespace lively.Player.Dummy
     /// </summary>
     /// <remarks>
     /// Test flags: --dummy-load-delay &lt;ms&gt; (default 200), --dummy-hang (never reports loaded),
-    /// --dummy-fail (reports Success:false and exits 1), --dummy-log &lt;path&gt;.
+    /// --dummy-fail (reports Success:false and exits 1), --dummy-close-delay &lt;ms&gt; (waits that long after
+    /// cmd_close or stdin EOF before it exits), --dummy-log &lt;path&gt;. The close delay can also be given as
+    /// --wallpaper-dummy-close-delay, which is what "--dummy-close-delay" in a wallpaper's LivelyInfo.json Arguments
+    /// becomes, so that a test can make the daemon's players slow to close.
     /// Exits 0 on cmd_close, stdin EOF, SIGTERM and SIGINT.
     /// </remarks>
     internal static class Program
@@ -67,6 +70,11 @@ namespace lively.Player.Dummy
             }
 
             var reason = await stop.Task;
+            if (options.CloseDelayMs > 0 && reason is "cmd_close" or "stdin closed")
+            {
+                Log("closing in " + options.CloseDelayMs + " ms");
+                await Task.Delay(options.CloseDelayMs);
+            }
             Log("exiting: " + reason);
             _ = commandLoop;
             return 0;
@@ -161,6 +169,7 @@ namespace lively.Player.Dummy
         public int LoadDelayMs { get; private set; } = 200;
         public bool Hang { get; private set; }
         public bool Fail { get; private set; }
+        public int CloseDelayMs { get; private set; }
         public string? LogPath { get; private set; }
 
         /// <summary>Unknown --wallpaper-* options (and their values) are ignored.</summary>
@@ -179,6 +188,10 @@ namespace lively.Player.Dummy
                     case "--dummy-load-delay": o.LoadDelayMs = int.TryParse(Value(), out var ms) && ms >= 0 ? ms : 200; break;
                     case "--dummy-hang": o.Hang = true; break;
                     case "--dummy-fail": o.Fail = true; break;
+                    case "--dummy-close-delay":
+                    case "--wallpaper-dummy-close-delay":
+                        o.CloseDelayMs = int.TryParse(Value(), out var close) && close >= 0 ? close : 0;
+                        break;
                     case "--dummy-log": o.LogPath = Value(); break;
                     default:
                         if (args[i].StartsWith("--", StringComparison.Ordinal))

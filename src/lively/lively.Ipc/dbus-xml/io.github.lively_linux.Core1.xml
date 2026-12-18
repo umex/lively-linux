@@ -107,6 +107,13 @@
     <!-- closes the wallpapers, keeps the layout and exits; sends Quitting first -->
     <method name="Quit"/>
     <!--
+      true from the start of the daemon's orderly stop (just before Quitting) until its name goes: a client that finds
+      the name owned waits for it to go before it starts a new daemon
+    -->
+    <method name="GetStopping">
+      <arg name="stopping" type="b" direction="out"/>
+    </method>
+    <!--
       lively-daemon is stopping (Quit, the tray's Quit or SIGTERM) and releases its name next; an open UI closes too.
       Not sent when it crashes.
     -->
