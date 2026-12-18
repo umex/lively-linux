@@ -37,6 +37,8 @@
     <AdditionalFiles Include="..\lively.Ipc\dbus-xml\net.hadess.PowerProfiles.xml" Link="Fakes\net.hadess.PowerProfiles.xml" DBusGeneratorMode="Handler" Namespace="lively.Tests.Fakes.Power.Hadess" Visibility="internal" />
     <!-- The fake UI of UiLauncherTests. -->
     <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.freedesktop.Application.xml" Link="Fakes\org.freedesktop.Application.xml" DBusGeneratorMode="Handler" Namespace="lively.Tests.Fakes.FreeDesktop" Visibility="internal" />
+    <!-- The fake notification server of UiLauncherTests. -->
+    <AdditionalFiles Include="..\lively.Ipc\dbus-xml\org.freedesktop.Notifications.xml" Link="Fakes\org.freedesktop.Notifications.xml" DBusGeneratorMode="Handler" Namespace="lively.Tests.Fakes.FreeDesktop" Visibility="internal" />
   </ItemGroup>
 
   <ItemGroup>
